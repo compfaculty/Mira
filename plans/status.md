@@ -21,4 +21,5 @@ Last updated: 2026-12-02.
 | 2026-12-02 | Initial planning pack | README, AGENTS, specs and roadmap | Ready for baseline audit |
 | 2026-12-02 | SurrealDB-first M0 research | Pinned source comparison, isolated check results and proposed ADR 0004 | Clean Axum + SurrealDB recommended conditionally; PostgreSQL remains the fallback for owner review |
 | 2026-12-02 | SurrealDB artifact triage | 17 dispositions, capability checks, BSL distribution review | Tested SurrealDB pin remains blocked; baseline awaiting owner approval |
+| 2026-12-02 | Patched SurrealDB candidate | [Build, advisory and runtime verification](../docs/research/surrealdb-patched-build.md) | Three open matches resolved in the local development rebuild. Release qualification and baseline approval pending |
 | 2026-12-02 | Private-use scope and M2 web foundations | Roadmap, backlog, web foundations spec and governance | Distribution review deferred; HTTPS and TOTP planned for M2 |

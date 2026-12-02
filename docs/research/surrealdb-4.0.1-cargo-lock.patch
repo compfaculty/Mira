@@ -1,0 +1,46 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 4e64507..ebfaafb 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -827 +827 @@ dependencies = [
+- "syn 3.0.9",
++ "syn 2.0.119",
+@@ -2642 +2642 @@ name = "form_urlencoded"
+-version = "1.2.2"
++version = "1.2.3"
+@@ -2644 +2644 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
++checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+@@ -8674 +8674 @@ dependencies = [
+- "zstd 0.13.3",
++ "zstd 0.13.4",
+@@ -8701 +8701 @@ dependencies = [
+- "zstd 0.13.3",
++ "zstd 0.13.4",
+@@ -8873 +8873 @@ dependencies = [
+- "getrandom 0.4.3",
++ "getrandom 0.3.4",
+@@ -9328 +9328 @@ dependencies = [
+- "zstd 0.13.3",
++ "zstd 0.13.4",
+@@ -9712 +9712 @@ name = "url"
+-version = "2.5.8"
++version = "2.5.9"
+@@ -9714 +9714 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
++checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+@@ -11180 +11180 @@ name = "zstd"
+-version = "0.13.3"
++version = "0.13.4"
+@@ -11182 +11182 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
++checksum = "cdb02c3132d251ab1606e9fc913a7da6c6ed08cc263df15edf082e1dc497d157"
+@@ -11184 +11184 @@ dependencies = [
+- "zstd-safe 7.3.0",
++ "zstd-safe 7.4.1",
+@@ -11198 +11198 @@ name = "zstd-safe"
+-version = "7.3.0"
++version = "7.4.1"
+@@ -11200 +11200 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "64d80649ab6db9d9f6f9c80a40becd948eda4714a0a5ac8c4d157a32231c7882"
++checksum = "498d94ad68720c89b4fbe41b9090850651e68cb2dd9210ce7ffbff3a94653819"
