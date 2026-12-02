@@ -1,0 +1,11 @@
+/target/
+/.idea/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/research-checkouts/
+/.local/
+.DS_Store
+Thumbs.db
