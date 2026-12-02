@@ -6,9 +6,11 @@ Priority: P0 = first useful release; P1 = next stable increments; P2 = optional 
 |---|---|---|---|
 | WEB-01 | P0 | Routing, typed extraction, JSON, middleware, structured errors | Validated request/response contracts; consistent 4xx/5xx; bounded request body |
 | WEB-02 | P0 | Health, readiness, config, graceful shutdown | Startup validates configuration; no new work after drain; secrets redacted |
+| WEB-04 | P0 | [Built-in HTTPS and optional automatic certificates](specs/web-foundations.md#https) | Supplied certificates and opt-in Let's Encrypt work in a self-hosted app; renewal, invalid configuration and proxy trust are verified |
 | DB-01 | P0 | Default database, typed models and migrations | Typed entities, transaction rollback, migration from empty DB and previous schema; proposed SurrealDB profile subject to ADR 0004 |
 | AUTH-01 | P0 | User identity, session auth, password hashing, logout | Secure cookies, session rotation, expiry/revocation, negative auth tests |
 | AUTH-02 | P0 | Authorization and CSRF | Deny by default; model/action/record policy; server-side CSRF enforcement |
+| AUTH-04 | P0 | [Authenticator-app two-factor authentication](specs/web-foundations.md#user-authentication) | QR enrollment, TOTP login and single-use recovery codes ship in the scaffold; replay and partial auth bypass are denied |
 | ADMIN-01 | P0 | Registered model admin | CRUD, list, search, filters, sorting, pagination and validation without per-model UI code |
 | ADMIN-02 | P0 | Admin audit and least privilege | Unauthorized reads/writes blocked; secrets omitted; mutation audit recorded |
 | JOB-01 | P0 | Durable background queue | Retry, lease recovery, dead-letter state, idempotency, concurrency limits |
@@ -19,7 +21,7 @@ Priority: P0 = first useful release; P1 = next stable increments; P2 = optional 
 | WF-01 | P0 minimal | Persisted deterministic steps and agent wait | Restart resumes without repeating committed effects; explicit idempotency contract |
 | API-01 | P1 | OpenAPI generation | Generated spec agrees with typed routes and validation |
 | WEB-03 | P1 | SSE, WebSockets, uploads, streaming | Disconnect cleanup, limits, backpressure and auth tests |
-| AUTH-03 | P1 | OAuth/OIDC, API keys, MFA, email flows | Standards-based reviewed implementation; no home-grown crypto |
+| AUTH-03 | P1 | OAuth/OIDC, API keys, additional authentication factors, email flows | Standards-based reviewed implementation; no home-grown crypto |
 | JOB-02 | P1 | Scheduler and advanced workflow operations | Timezone, DST, misfire policy, distributed scheduling tests |
 | STORE-01 | P1 | Cache, storage and mail abstractions | Memory/Redis as appropriate; local/S3; test fakes; no forced external infrastructure |
 | OBS-02 | P1 | Metrics and OpenTelemetry | Optional exporter; no telemetry by default |

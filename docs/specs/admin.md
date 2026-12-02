@@ -19,7 +19,7 @@ Admin::builder()
 
 ## P0 functionality
 
-- Authenticated model index, list and detail views; create/update/delete with confirmation.
+- Authenticated model index, list and detail views; create/update/delete with confirmation. Require a completed second factor for administrator sessions by default, including for the first administrator. [User authentication](web-foundations.md#user-authentication)
 - Server-side pagination, allowlisted sort/search/filter, generated forms with type validation and actionable errors.
 - Read-only and sensitive fields enforced on the server; password hashes, tokens and secrets excluded entirely by default.
 - Model/action/record-level authorization using the normal application policy. Require CSRF protection for session-authenticated mutations. No default admin user or credentials.

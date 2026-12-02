@@ -25,4 +25,4 @@ Measure scaffolding-to-working-service time, handwritten infrastructure LOC, num
 
 ## Release gate
 
-A release has a pinned source revision, license review, tested migration path, dependency inventory, threat-model findings, passing required checks, known limitations and owner approval. No unresolved critical/high security issue without explicit documented risk decision; critical exposed defects block release. A preview is not production-ready. Declare production suitability only for tested profiles and workloads; document operational recovery and backups.
+A release has a pinned source revision, tested migration path, dependency inventory with license records, threat-model findings, passing required checks, known limitations and owner approval. Complete distribution licensing review before an external release. No unresolved critical/high security issue without explicit documented risk decision; critical exposed defects block release. A preview is not production-ready. Declare production suitability only for tested profiles and workloads; document operational recovery and backups.

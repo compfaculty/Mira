@@ -27,6 +27,7 @@ M0 baseline review, December 2, 2026. The recommended direction is a clean Axum 
 | [Baseline audit](docs/research/baseline-audit.md) | Evidence-based selection of existing Rust code |
 | [M0 baseline report](docs/research/baseline-report.md) | Pinned source comparison and database verification |
 | [Infinity evaluation](docs/research/infinity-evaluation.md) | External runtime integration and verification |
+| [Web foundations specification](docs/specs/web-foundations.md) | Built-in HTTPS and authenticator-app sign-in |
 | [Admin specification](docs/specs/admin.md) | Model-driven, secure administration |
 | [Execution specification](docs/specs/execution.md) | Jobs, workflows, persistent AI agents |
 | [Security](docs/04-security.md) | Threat model and supply-chain policy |

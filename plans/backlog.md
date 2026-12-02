@@ -2,7 +2,7 @@
 
 Status: OPEN unless marked otherwise. Acceptance details in the linked specifications. Agents must not claim completion without evidence.
 
-M0 research evidence is recorded in the [baseline report](../docs/research/baseline-report.md) (M0-01–05 and M0-07), [dependency inventory](../docs/research/dependency-inventory.md) (M0-06), and [Infinity report](../docs/research/infinity-report.md) (M0-08). M0-06 has open deployment-graph, advisory, and license gates. M0-09 has a proposal and awaits the [owner decision](../docs/adr/0004-baseline-selection.md).
+M0 research evidence is recorded in the [baseline report](../docs/research/baseline-report.md) (M0-01–05 and M0-07), [dependency inventory](../docs/research/dependency-inventory.md) (M0-06), and [Infinity report](../docs/research/infinity-report.md) (M0-08). M0-06 has open deployment-graph and security review gates. Distribution licensing review is deferred for private self-hosting. M0-09 has a proposal and awaits the [owner decision](../docs/adr/0004-baseline-selection.md).
 
 | ID | Milestone | Work item | Done when |
 |---|---|---|---|
@@ -20,6 +20,8 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M2-01 | M2 | Generic reference app and DB | Tested migrations and CRUD |
 | M2-02 | M2 | Auth/policy and secure defaults | Denial-path and session tests |
 | M2-03 | M2 | CLI/scaffold verification | Generated app compiles and runs |
+| M2-04 | M2 | [Built-in HTTPS](../docs/specs/web-foundations.md#https) | Scaffold runs with operator-supplied certs. Opt-in Let's Encrypt issuance and renewal are verified. Failed TLS configuration and untrusted forwarded headers are rejected. |
+| M2-05 | M2 | [Authenticator-app two-factor authentication](../docs/specs/web-foundations.md#user-authentication) | Built-in QR enrollment, login and recovery work in the scaffold. Replay, brute force, partial-session access and recovery-code reuse are denied. |
 | M3-01 | M3 | Admin metadata registration | Explicit model descriptor validated |
 | M3-02 | M3 | Admin list/forms/mutations | CRUD/search/pagination with audit and policy |
 | M4-01 | M4 | Durable job contract | Retry, lease, idempotency and restart tests |

@@ -14,7 +14,7 @@ Periodically inspect upstream release notes, security advisories and relevant is
 
 ## License and identity
 
-Do not invent a project license before the chosen baseline and dependency compatibility are reviewed. Keep the planning archive private until the owner chooses distribution policy. Verify Mira's public crate/package names, domain and trademark conflicts before publication; the internal project name is fixed by the owner, public namespace is not. Preserve applicable notices and source obligations for copied code and assets. Record decisions in ADRs; seek legal review if obligations are unclear.
+The initial target is private self-hosting for the owner's applications. Record dependency terms and provenance, preserve required notices, and check obligations applicable to the intended use. Choose Mira's project license and review redistribution, linked binaries and images when preparing an external release. Review hosted database-service terms before offering such a service. Publication requires owner approval and checks for public crate/package names, domain and trademark conflicts.
 
 ## Versioning
 
