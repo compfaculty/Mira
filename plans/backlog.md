@@ -16,7 +16,7 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M0-08 | M0 | Infinity documentation/source review | Report distinguishes guarantees, observations and gaps |
 | M0-09 | M0 | Baseline decision — done | Owner approved ADR 0004 for private self-hosting |
 | M1-01 | M1 | Establish the clean Axum core — done | Pinned Rust and dependency provenance, locked build, reference app smoke and route tests. [Verification](status.md#m1-http-baseline) |
-| M1-02 | M1 | Establish checks and supply-chain records — in progress | Local checks and initial dependency record available. CI results and full supply-chain policy checks pending |
+| M1-02 | M1 | Establish checks and supply-chain records — in progress | Minimal CI configured and its commands pass locally. Hosted CI results and full supply-chain policy checks pending. [Verification](status.md#m1-baseline-ci) |
 | M2-01 | M2 | Generic reference app and DB | Tested migrations and CRUD |
 | M2-02 | M2 | Auth/policy and secure defaults | Denial-path and session tests |
 | M2-03 | M2 | CLI/scaffold verification | Generated app compiles and runs |

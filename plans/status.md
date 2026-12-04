@@ -27,7 +27,13 @@ cargo tree --locked --offline -p mira-reference-app -e normal,build
 
 Both route tests passed. The built app returned `200 ok` for `GET /healthz`, 405 for `POST /healthz`, and 404 for `GET /missing` over loopback. This checks liveness only. The build and tests reported macOS SDK and linker warnings about locating the system temporary directory. The doc-test command found zero doctests. Unfiltered offline metadata required an uncached WASI archive and was retried with the host platform filter.
 
-M1-02 still needs baseline CI and the full advisory, license, and vet policy checks. No broad audit or SurrealDB rebuild was run. The workspace contains no database client. Linux application and integrated database verification remain pending.
+## M1 baseline CI
+
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs one Ubuntu 24.04 job on pull requests and pushes to `main`. It installs the workspace-pinned toolchain, checks formatting, runs Clippy with warnings denied, and runs locked workspace tests. Checkout is pinned by commit, requests read-only access, and disables credential persistence. Independent static review found no blocking issues. [Checkout revision](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)
+
+The workflow YAML parsed and its triggers, permissions, checkout settings, and commands matched the intended configuration. The exact workflow commands exited 0 locally with Rust 1.100.0 on ARM64 macOS and a preinstalled compiler and offline Cargo cache. Both route tests passed. The first hosted Linux run is pending because the repository has no configured remote.
+
+M1-02 still needs hosted CI results and full advisory, license, and vet policy checks. Database integration and Linux application verification remain pending.
 
 ## Work log
 
@@ -40,3 +46,4 @@ M1-02 still needs baseline CI and the full advisory, license, and vet policy che
 | 2026-12-02 | Optimized SurrealDB release candidate | [Release verification and residual triage](../docs/research/surrealdb-patched-build.md#optimized-release-verification) | Bounded ARM64 release build, server and SDK checks, and independent restore passed. Baseline approval pending |
 | 2026-12-02 | Private-use scope and M2 web foundations | Roadmap, backlog, web foundations spec and governance | Distribution review deferred; HTTPS and TOTP planned for M2 |
 | 2026-12-04 | ADR 0004 approval and M1 HTTP baseline | Locked workspace build, route tests, loopback smoke, artifact digest | M1-01 done. M1-02 in progress |
+| 2026-12-04 | Minimal CI workflow | YAML validation, local workflow commands, independent review | Hosted CI and full supply-chain checks pending |
