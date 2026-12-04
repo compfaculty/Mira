@@ -31,9 +31,19 @@ Both route tests passed. The built app returned `200 ok` for `GET /healthz`, 405
 
 The [GitHub Actions workflow](../.github/workflows/ci.yml) runs one Ubuntu 24.04 job on pull requests and pushes to `main`. It installs the workspace-pinned toolchain, checks formatting, runs Clippy with warnings denied, and runs locked workspace tests. Checkout is pinned by commit, requests read-only access, and disables credential persistence. Independent static review found no blocking issues. [Checkout revision](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)
 
-The workflow YAML parsed and its triggers, permissions, checkout settings, and commands matched the intended configuration. The exact workflow commands exited 0 locally with Rust 1.100.0 on ARM64 macOS and a preinstalled compiler and offline Cargo cache. Both route tests passed. The first hosted Linux run is pending because the repository has no configured remote.
+The workflow YAML parsed and its triggers, permissions, checkout settings, and commands matched the intended configuration. The exact workflow commands exited 0 locally with Rust 1.100.0 on ARM64 macOS and a preinstalled compiler and offline Cargo cache. Both route tests passed. GitHub CI run #1 passed on `main` at `9b48e43`, including formatting, Clippy, and locked workspace tests on Ubuntu. [CI run #1](https://github.com/compfaculty/Mira/actions/runs/47355209419)
 
-M1-02 still needs hosted CI results and full advisory, license, and vet policy checks. Database integration and Linux application verification remain pending.
+M1-02 still needs full advisory, license, and vet policy checks. Database integration and a Linux runtime smoke test remain pending.
+
+### Mira core coverage snapshot
+
+The two route tests covered 5 of 5 executable lines in `crates/mira/src/lib.rs` at commit `9b48e43`. The 100% figure covers this library alone. The reference app binary and dependencies fall outside the measurement.
+
+The measurement used Rust 1.100.0, its LLVM coverage tools, and `cargo-llvm-cov` 0.9.1 on ARM64 macOS. The command assumes cached dependencies.
+
+```sh
+cargo llvm-cov -p mira --locked --offline -j 2 --json --summary-only
+```
 
 ## Work log
 
@@ -47,3 +57,4 @@ M1-02 still needs hosted CI results and full advisory, license, and vet policy c
 | 2026-12-02 | Private-use scope and M2 web foundations | Roadmap, backlog, web foundations spec and governance | Distribution review deferred; HTTPS and TOTP planned for M2 |
 | 2026-12-04 | ADR 0004 approval and M1 HTTP baseline | Locked workspace build, route tests, loopback smoke, artifact digest | M1-01 done. M1-02 in progress |
 | 2026-12-04 | Minimal CI workflow | YAML validation, local workflow commands, independent review | Hosted CI and full supply-chain checks pending |
+| 2026-12-04 | GitHub README and verification badges | Hosted CI run #1 and measured library line coverage | Hosted CI passed. Both route tests ran under coverage instrumentation |

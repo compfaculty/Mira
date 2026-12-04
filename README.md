@@ -1,56 +1,52 @@
 # Mira
 
-**An independent, batteries-included, AI-native Rust web framework.**
+**A Rust web framework for self-hosted applications.**
 
-Mira aims to make building a complete Rust web application as straightforward as building one with Django: a conventional project layout, integrated infrastructure, automatic administration, and first-class background execution and AI agents. Applications remain separate from the framework. Mira is not a collection of the owner's application-specific components.
+[![CI status on main](https://github.com/compfaculty/Mira/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/compfaculty/Mira/actions/workflows/ci.yml?query=branch%3Amain)
+[![Core line coverage snapshot 100%](.github/badges/coverage.svg)](plans/status.md#mira-core-coverage-snapshot)
+[![Rust 1.100.0](.github/badges/rust.svg)](rust-toolchain.toml)
+[![Development milestone M1](.github/badges/milestone.svg)](plans/status.md)
 
-## Status
+[Quickstart](#quickstart) · [Development](#development) · [Architecture](docs/03-architecture.md) · [Roadmap](plans/roadmap.md)
 
-M1 is underway. The owner approved a clean Axum core and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. The workspace contains the HTTP core and a reference app. The database integration is planned for M2. [ADR 0004](docs/adr/0004-baseline-selection.md)
+Mira aims to bring routing, persistence, authentication, administration, and background execution into one Rust framework. AI agents are planned as an optional runtime profile.
 
-## Run the reference app
+> [!NOTE]
+> Mira is in early development. The Axum HTTP core and reference app work today. Integration with the approved SurrealDB baseline is planned for M2. [Baseline decision](docs/adr/0004-baseline-selection.md)
 
-Open the repository root in RustRover or start the app from a shell with Rustup. The workspace pins Rust 1.100.0.
+## Quickstart
+
+From the repository root, run the reference app with Rustup. The workspace pins the Rust toolchain.
 
 ```sh
 cargo run --locked -p mira-reference-app
 ```
 
-In another shell, call `curl --fail http://127.0.0.1:3000/healthz`. The endpoint returns `ok` when the process can serve requests. It measures process liveness only.
+In another terminal, check process liveness over loopback.
 
-## Local checks
+```sh
+curl --fail http://127.0.0.1:3000/healthz
+```
+
+The endpoint returns `ok`.
+
+## Development
+
+CI checks formatting, runs Clippy with warnings denied, and runs locked workspace tests on Ubuntu. Run the same checks locally.
 
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo test --workspace --doc --locked
 ```
 
-## Documentation map
+The [coverage snapshot](plans/status.md#mira-core-coverage-snapshot) measures the core library at the M1 baseline. See the [quality and release gates](docs/05-quality.md) for the broader verification plan.
 
-| Document | Purpose |
-|---|---|
-| [START_HERE.md](START_HERE.md) | Original M0 research prompt |
-| [AGENTS.md](AGENTS.md) | Repository-wide mandatory agent instructions |
-| [Vision](docs/01-vision.md) | Product intent, conversation decisions and non-goals |
-| [Requirements](docs/02-requirements.md) | Feature scope and release criteria |
-| [Architecture](docs/03-architecture.md) | Proposed boundaries and dependency direction |
-| [Baseline audit](docs/research/baseline-audit.md) | Evidence-based selection of existing Rust code |
-| [M0 baseline report](docs/research/baseline-report.md) | Pinned source comparison and database verification |
-| [Infinity evaluation](docs/research/infinity-evaluation.md) | External runtime integration and verification |
-| [Web foundations specification](docs/specs/web-foundations.md) | Built-in HTTPS and authenticator-app sign-in |
-| [Admin specification](docs/specs/admin.md) | Model-driven, secure administration |
-| [Execution specification](docs/specs/execution.md) | Jobs, workflows, persistent AI agents |
-| [Security](docs/04-security.md) | Threat model and supply-chain policy |
-| [Quality](docs/05-quality.md) | Tests, CI, benchmarks and release gates |
-| [Developer experience](docs/06-developer-experience.md) | CLI, templates, conventions and documentation |
-| [Governance](docs/07-governance.md) | Independent codebase, licensing and update process |
-| [Roadmap](plans/roadmap.md) | Milestones and dependencies |
-| [Backlog](plans/backlog.md) | Prioritized initial work items |
-| [Decision register](docs/adr/README.md) | Accepted and proposed architecture decisions |
-| [Sources](docs/research/sources.md) | Primary research entry points |
+## Project documentation
 
-## Guiding rule
-
-Reuse proven infrastructure. Own the framework-level conventions and public API. Never confuse independence with rewriting the entire Rust ecosystem.
+- **Design** · [Vision](docs/01-vision.md), [requirements](docs/02-requirements.md), [architecture](docs/03-architecture.md), and [decision records](docs/adr/README.md)
+- **Specifications** · [Web foundations](docs/specs/web-foundations.md), [admin](docs/specs/admin.md), and [jobs, workflows, and agents](docs/specs/execution.md)
+- **Project status** · [Current status](plans/status.md), [roadmap](plans/roadmap.md), and [backlog](plans/backlog.md)
+- **Engineering** · [Security](docs/04-security.md), [developer experience](docs/06-developer-experience.md), and [governance](docs/07-governance.md)
+- **Research** · [Baseline audit](docs/research/baseline-audit.md), [M0 findings](docs/research/baseline-report.md), [Infinity evaluation](docs/research/infinity-evaluation.md), and [sources](docs/research/sources.md)
+- **Repository guidance** · [Agent instructions](AGENTS.md) and [original research prompt](START_HERE.md)
