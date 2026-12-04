@@ -6,20 +6,32 @@ Mira aims to make building a complete Rust web application as straightforward as
 
 ## Status
 
-M0 baseline review, December 2, 2026. The recommended direction is a clean Axum core with SurrealDB as the single default database. Database fixtures, an SDK smoke test, and dependency checks have run in isolation. [ADR 0004](docs/adr/0004-baseline-selection.md) is proposed and awaits owner approval and the recorded adoption gates. Framework implementation and source import are pending. All APIs and module names in this repository are proposals unless explicitly marked otherwise.
+M1 is underway. The owner approved a clean Axum core and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. The workspace contains the HTTP core and a reference app. The database integration is planned for M2. [ADR 0004](docs/adr/0004-baseline-selection.md)
 
-## Start here in RustRover
+## Run the reference app
 
-1. Extract the archive and open the `Mira` directory in RustRover. It is intentionally a documentation-only folder until the baseline is selected. If the IDE needs a Cargo project, use the folder view or open the selected workspace later; do not create a dummy implementation merely for IDE recognition.
-2. Initialize Git locally (`git init`) if desired. Do not publish anything without owner approval.
-3. Open Codex at the repository root, read `AGENTS.md`, and give it the prompt in `START_HERE.md`.
-4. Work through baseline audit and proof-of-concept gates before importing code. Keep upstream source clones outside the Mira repository.
+Open the repository root in RustRover or start the app from a shell with Rustup. The workspace pins Rust 1.100.0.
+
+```sh
+cargo run --locked -p mira-reference-app
+```
+
+In another shell, call `curl --fail http://127.0.0.1:3000/healthz`. The endpoint returns `ok` when the process can serve requests. It measures process liveness only.
+
+## Local checks
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --doc --locked
+```
 
 ## Documentation map
 
 | Document | Purpose |
 |---|---|
-| [START_HERE.md](START_HERE.md) | First Codex task and working rules |
+| [START_HERE.md](START_HERE.md) | Original M0 research prompt |
 | [AGENTS.md](AGENTS.md) | Repository-wide mandatory agent instructions |
 | [Vision](docs/01-vision.md) | Product intent, conversation decisions and non-goals |
 | [Requirements](docs/02-requirements.md) | Feature scope and release criteria |

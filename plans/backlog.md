@@ -2,7 +2,7 @@
 
 Status: OPEN unless marked otherwise. Acceptance details in the linked specifications. Agents must not claim completion without evidence.
 
-M0 research evidence is recorded in the [baseline report](../docs/research/baseline-report.md) (M0-01–05 and M0-07), [dependency inventory](../docs/research/dependency-inventory.md) (M0-06), and [Infinity report](../docs/research/infinity-report.md) (M0-08). M0-06 has open deployment-graph and security review gates. Distribution licensing review is deferred for private self-hosting. M0-09 has a proposal and awaits the [owner decision](../docs/adr/0004-baseline-selection.md).
+M0 research evidence is recorded in the [baseline report](../docs/research/baseline-report.md) (M0-01–05 and M0-07), [dependency inventory](../docs/research/dependency-inventory.md) (M0-06), and [Infinity report](../docs/research/infinity-report.md) (M0-08). M0-06 has open deployment-graph and security review gates. Distribution licensing review is deferred for private self-hosting. The [owner decision](../docs/adr/0004-baseline-selection.md) closes M0-09.
 
 | ID | Milestone | Work item | Done when |
 |---|---|---|---|
@@ -14,9 +14,9 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M0-06 | M0 | Dependency and security inventory | Resolved graph or documented resolution blocker |
 | M0-07 | M0 | Admin extension feasibility | Concrete extension points and effort estimate |
 | M0-08 | M0 | Infinity documentation/source review | Report distinguishes guarantees, observations and gaps |
-| M0-09 | M0 | Baseline decision proposal | ADR 0004 and owner gate |
-| M1-01 | M1 | Import reviewed source | Attribution, pinned revision, initial clean build |
-| M1-02 | M1 | Establish checks and supply-chain records | Baseline CI results, policy and inventory |
+| M0-09 | M0 | Baseline decision — done | Owner approved ADR 0004 for private self-hosting |
+| M1-01 | M1 | Establish the clean Axum core — done | Pinned Rust and dependency provenance, locked build, reference app smoke and route tests. [Verification](status.md#m1-http-baseline) |
+| M1-02 | M1 | Establish checks and supply-chain records — in progress | Local checks and initial dependency record available. CI results and full supply-chain policy checks pending |
 | M2-01 | M2 | Generic reference app and DB | Tested migrations and CRUD |
 | M2-02 | M2 | Auth/policy and secure defaults | Denial-path and session tests |
 | M2-03 | M2 | CLI/scaffold verification | Generated app compiles and runs |

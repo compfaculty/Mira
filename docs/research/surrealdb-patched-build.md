@@ -1,6 +1,6 @@
 # SurrealDB 4.0.1 patched M0 build
 
-Date: 2026-12-02. Scope: the three server findings left open in the [adoption review](surrealdb-adoption-review.md). This is a local research build of SurrealDB Community. ADR 0004 remains proposed.
+Date: 2026-12-02. Scope: the three server findings left open in the [adoption review](surrealdb-adoption-review.md). The owner subsequently approved the optimized build for private self-hosting. [ADR 0004](../adr/0004-baseline-selection.md)
 
 ## Candidate and dependency evidence
 
@@ -35,7 +35,7 @@ The unmodified upstream release settings use fat LTO and one codegen unit. That 
 - The `Record` fixture and Rust SDK WebSocket smoke passed against the optimized binary. The same run verified forced restart, job fencing, workflow resume, logical backup/import into a separate SurrealKV instance, and the restored audit and workflow state. The two database containers had no external networking or host bind mounts.
 - Uncompressed and zstd-compressed gRPC capability requests returned status 0. The selected build returned HTTP 404 on MCP and rejected Surrealism plus both function and method forms of the HTML sanitizer. These checks validate the tested server configuration. Production ingress policy and performance remain for the deployment review.
 
-Raw build and runtime output, feature trees, audit results, and the tested release binary are retained under `/private/tmp/mira-m0-rebuild.pUWXwjaC/output`. This is a local ARM64 artifact. Owner approval and artifact delivery policy remain open.
+Raw build and runtime output, feature trees, audit results, and the tested release binary are retained under `/private/tmp/mira-m0-rebuild.pUWXwjaC/output`. This is a local ARM64 artifact. Artifact delivery and maintenance arrangements remain open.
 
 ## Reproduction
 

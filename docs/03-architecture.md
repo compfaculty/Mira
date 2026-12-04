@@ -33,7 +33,7 @@ flowchart TD
 | Infinity adapter | Translation, runtime lifecycle and compatibility | Public application-facing business logic |
 | CLI/templates | Repeatable project generation and commands | Production credentials or hidden network operations |
 
-The M0 proposal uses Axum, Tower and Tokio with a remote Rust SDK for one self-hosted SurrealDB Community server. Use versioned SurrealQL migrations and a typed model boundary, and keep authorization in Mira's service layer. Share the database across web and worker processes for application data, sessions, audit, jobs and workflow state. Adding another supported database requires a separate decision. [Proposed ADR 0004](adr/0004-baseline-selection.md)
+The approved baseline uses Axum, Tower and Tokio, with a remote Rust SDK planned for one self-hosted SurrealDB Community server. Use versioned SurrealQL migrations and a typed model boundary, and keep authorization in Mira's service layer. Share the database across web and worker processes for application data, sessions, audit, jobs and workflow state. Adding another supported database requires a separate decision. [ADR 0004](adr/0004-baseline-selection.md)
 
 ## Proposed workspace after selection
 

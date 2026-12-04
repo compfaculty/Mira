@@ -1,0 +1,11 @@
+[package]
+name = "mira-reference-app"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+mira = { path = "../../crates/mira" }
+tokio = { workspace = true, features = ["macros", "net", "rt"] }

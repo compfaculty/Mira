@@ -64,3 +64,10 @@ The dependency graphs are fresh consumer resolutions. Upstream test runs also us
 - `cargo build --locked --offline` for the scratch Axum+SurrealDB consumer and the subsequent WebSocket runtime smoke both exited 0. The smoke exercised a bound query, typed decoding, and transaction cancellation.
 
 The [SurrealDB adoption review](surrealdb-adoption-review.md) records all 17 artifact dispositions and the verified license texts. Full candidate suites, default and combined feature matrices, the open artifact findings, production SBOMs, and owner license clearance remain pending. `cargo vet` was unavailable in the tested environment and no vet records were created.
+## M1 HTTP workspace record
+
+The initial [Mira workspace lock](../../Cargo.lock) contains 40 registry packages. The reference app uses Axum 0.8.9 with `http1,tokio` and defaults disabled, plus Tokio 1.54.1. The tests use Tower 0.5.3 with `util`. Mira uses original source, and Cargo resolves the library dependencies from crates.io.
+
+The cached Axum 0.8.9 archive checksum matches the workspace lock, its package metadata identifies the M0 revision `c59208c86fded335cd85e388030ad59347b0e5ae`, and its Rust source matches that checkout. The registry lock uses Axum Core 0.5.6 from `e710a97a5a8e1e2f629f78e0377d7ab17e597eaf`, compared with 0.5.5 from the M0 source checkout. Its archive checksum matches the workspace lock. The source differences are documentation and lint attributes. Both crates retain their packaged MIT license notices. All other third-party package versions and checksums match the M0 minimal consumer lock. [M0 baseline comparison](baseline-report.md#provenance)
+
+Host-filtered Cargo metadata identified the build scripts for `httparse`, `libc`, `proc-macro2`, `quote`, and `serde_core`, plus the `tokio-macros` proc macro. The SurrealDB server retains its [separate patched lock and artifact record](surrealdb-patched-build.md). The SDK is planned for M2. Baseline CI and full policy checks are tracked in [M1-02](../../plans/backlog.md).

@@ -1,12 +1,12 @@
 # ADR 0004 — SurrealDB-first clean baseline
 
-Status: proposed. Date: 2026-12-02. Owner approval: pending.
+Status: accepted for private self-hosting. Proposed 2026-12-02. Owner approved the clean Axum baseline and verified patched SurrealDB 4.0.1 build on 2026-12-04.
 
 ## Context
 
 The owner selected SurrealDB-first as the M0 direction. The first release should have one database for application models and framework state. The baseline audit compared Loco, Cot, official Laravel Rust, Reinhardt and a clean Axum approach. It tested the same synthetic storage workload on SurrealDB and PostgreSQL. [Baseline report](../research/baseline-report.md)
 
-## Decision proposed
+## Decision
 
 - Use an original Mira core on the reviewed Axum pin. Add only the module boundaries that the first reference app exercises. Reuse maintained middleware, data drivers, and security libraries.
 - Adopt a separately deployed SurrealDB Community server with file-backed SurrealKV and a remote Rust client **subject to the adoption gates below**. Use one scoped deployment for data, sessions, admin audit, jobs, and workflows. Keep embedded and multi-node profiles outside the first release.
@@ -27,9 +27,9 @@ Clean Axum with PostgreSQL is the fallback if the SurrealDB license, security, o
 
 ## Adoption gates
 
-1. Obtain owner approval for the framework and database baseline for private self-hosting. Record and honor applicable upstream terms. Defer selection of a Mira license and distribution review until an external release is proposed.
-2. Prefer an official patched release when one is available. If the owner selects the verified local optimized build, approve its delivery and maintenance and retain the patched lock and exact artifact digest. Keep the sanitizer denial and version-scoped residual dispositions. Check ingress for the intended WebSocket RPC and operator routes before deployment because gRPC shares the listener. [Patched-build evidence](../research/surrealdb-patched-build.md)
-3. Carry the tested migration syntax and HTTP restore procedure into M1/M2. Keep access definitions and key rotation separate from logical data exports. Verify backup/restore into a separate instance and an upgrade from approved inputs before preview.
+1. Owner approval covers the framework and database baseline for private self-hosting. Record and honor applicable upstream terms. Defer selection of a Mira license and distribution review until an external release is proposed.
+2. The approved artifact is the optimized Linux ARM64 executable with SHA-256 `fcd3daedd6153c53da44846da549ff5ba1d80d6694a3b20afde400124282d0f6`. Retain the patched lock, exact artifact digest, and applicable notices. Artifact delivery and maintenance arrangements remain open before deployment. Keep `--deny-net --deny-http=mcp --deny-experimental=surrealism --deny-funcs=string::html::sanitize` and the version-scoped residual dispositions. Check ingress for the intended WebSocket RPC and operator routes before deployment because gRPC shares the listener. Review official patched releases for a future replacement. [Patched-build evidence](../research/surrealdb-patched-build.md)
+3. For populated non-optional fields, the M0 fixture used `DEFINE FIELD revision ON records TYPE int DEFAULT 1 MIGRATE EXISTING ROWS AS initial_revision USING 1;`. Use HTTP export/import with `--accesses false` on export, then recreate access definitions separately with operator-managed keys. Verify data, audit state, and scoped access in a separate restore instance. Verify upgrades from approved inputs before preview. [Tested migration and restore](../research/baseline-report.md#database-comparison)
 4. Verify release properties through subsequent milestones, including protected admin, scoped sessions, atomic audit, bounded and fenced claims, restart, and the optional AI graph. The M0 fixture and Rust SDK smoke provide evidence for evaluating the direction. See the [risk register](../research/risk-register.md) for open items.
 
-M0 ends at the owner decision. The approved research work has produced evidence and this proposal. Framework implementation and source import remain behind the baseline gate.
+The owner decision closes the M0 baseline gate and starts M1 with the minimal HTTP workspace. M2 adds the database integration.

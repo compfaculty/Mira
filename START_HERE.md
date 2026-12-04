@@ -1,5 +1,7 @@
 # Start here: first Codex session
 
+The M0 baseline decision is complete. See [current status](plans/status.md) and the [reference app instructions](README.md#run-the-reference-app). The original M0 prompt follows.
+
 Paste the following prompt into Codex with the Mira repository open:
 
 > Read AGENTS.md and all linked architecture, security, baseline audit, and roadmap documents. Mira is a standalone Rust web framework, not an application. Begin only milestone M0 (baseline research). Inspect actual upstream source code for Loco, Cot, Laravel Rust, and Reinhardt at pinned revisions. Treat Infinity as a preferred external agent runtime, not source to copy. Verify licenses and provenance before executing or importing any upstream code. Use isolated clones outside this repository and a network-restricted build environment. Produce reproducible evidence, a candidate comparison, dependency inventory, risk register, and an ADR proposal recommending one baseline or a clean implementation if justified. Do not select a baseline silently, create production code, publish a fork, or modify unrelated projects. Keep all documentation and source comments in English. Report what you actually verified, what failed, and what remains untested. Stop at the M0 approval gate.
