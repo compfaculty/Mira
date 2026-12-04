@@ -12,7 +12,7 @@
 Mira aims to bring routing, persistence, authentication, administration, and background execution into one Rust framework. AI agents are planned as an optional runtime profile.
 
 > [!NOTE]
-> Mira is in early development. The Axum HTTP core and reference app work today. Integration with the approved SurrealDB baseline is planned for M2. [Baseline decision](docs/adr/0004-baseline-selection.md)
+> Mira is in early development. The Axum HTTP core serves liveness, and the reference app has an opt-in SurrealDB readiness probe. [Baseline decision](docs/adr/0004-baseline-selection.md)
 
 ## Quickstart
 
@@ -29,6 +29,27 @@ curl --fail http://127.0.0.1:3000/healthz
 ```
 
 The endpoint returns `ok`.
+
+### SurrealDB reference profile
+
+On Linux ARM64, set `MIRA_SURREAL_BIN` to the retained executable from ADR 0004. Verify its SHA-256 before starting it. Supply `SURREAL_USER` and `SURREAL_PASS` through your local secret manager for the operator account.
+
+```sh
+printf '%s  %s\n' fcd3daedd6153c53da44846da549ff5ba1d80d6694a3b20afde400124282d0f6 "$MIRA_SURREAL_BIN" | sha256sum --check --strict &&
+  SURREAL_TELEMETRY_PROVIDER=none "$MIRA_SURREAL_BIN" start --bind 127.0.0.1:8000 \
+    --deny-net --deny-http=mcp --deny-experimental=surrealism \
+    --deny-funcs=string::html::sanitize 'surrealkv://mira-reference.db?sync=every'
+```
+
+Using the operator account, define the `mira_reference` namespace and the `mira_reference` database within it, then apply the [readiness migration](examples/reference-app/migrations/0001_readiness.surql) in that database. Create `mira_reader` in the same database with `DEFINE USER mira_reader ON DATABASE PASSWORD '…' ROLES VIEWER` through your administrative client. Supply the real password through your secret provisioning channel and keep it out of command history and migration files.
+
+Run the app in a separate process with `MIRA_REFERENCE_DB_PASSWORD` set to the Viewer password. Both services bind to IPv4 loopback and the app connects over a local WebSocket.
+
+```sh
+cargo run --locked -p mira-reference-app --features surrealdb
+```
+
+`GET /readyz` on port 3000 returns `200 ready` when it can read the seeded `mira_probe:ready` record. An absent record or failed read returns `503 database unavailable`. `GET /healthz` reports process liveness. Startup fails if database authentication or connection setup fails. The default profile runs without SurrealDB.
 
 ## Development
 

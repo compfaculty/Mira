@@ -8,6 +8,7 @@ Last updated: 2026-12-04.
 - Infinity: preferred external dependency, subject to evaluation; no integration performed.
 - Milestone M0: research delivered and baseline gate closed. See the [baseline report](../docs/research/baseline-report.md), [dependency inventory](../docs/research/dependency-inventory.md), [Infinity report](../docs/research/infinity-report.md), and [risk register](../docs/research/risk-register.md).
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
+- Milestone M2: M2-01 started with an opt-in, database-backed readiness route in the reference app. [Verification](#m2-surrealdb-reference-profile)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -33,7 +34,7 @@ The [GitHub Actions workflow](../.github/workflows/ci.yml) runs one Ubuntu 24.04
 
 The workflow YAML parsed and its triggers, permissions, checkout settings, and commands matched the intended configuration. The exact workflow commands exited 0 locally with Rust 1.100.0 on ARM64 macOS and a preinstalled compiler and offline Cargo cache. Both route tests passed. GitHub CI run #1 passed on `main` at `9b48e43`, including formatting, Clippy, and locked workspace tests on Ubuntu. [CI run #1](https://github.com/compfaculty/Mira/actions/runs/47355209419)
 
-M1-02 still needs full advisory, license, and vet policy checks. Database integration and a Linux runtime smoke test remain pending.
+M1-02 still needs full advisory, license, and vet policy checks.
 
 ### Mira core coverage snapshot
 
@@ -44,6 +45,20 @@ The measurement used Rust 1.100.0, its LLVM coverage tools, and `cargo-llvm-cov`
 ```sh
 cargo llvm-cov -p mira --locked --offline -j 2 --json --summary-only
 ```
+
+## M2 SurrealDB reference profile
+
+The opt-in `surrealdb` feature adds `GET /readyz` to the loopback reference app. It reads the seeded readiness record over WebSocket with a database-scoped Viewer account. The app receives the Viewer password through its environment and bounds connection setup and readiness waits. An operator applies `0001_readiness.surql` separately. [Setup](../README.md#surrealdb-reference-profile)
+
+The retained binary matched the approved SHA-256 and reported `4.0.1 for linux on aarch64`. In a disposable, network-disabled Linux ARM64 container with SurrealKV and the required capability denials, the versioned migration applied twice, the Viewer read the record, an invalid password failed, and the Viewer could not change the stored value. The read returned an empty result after an operator deleted the record. Reapplying the migration and restarting SurrealDB preserved the seeded value.
+
+`cargo tree --offline --locked -p mira-reference-app --features surrealdb --target aarch64-unknown-linux-gnu -e normal,build` resolved the remote SDK at 4.0.1 and `url` at 2.5.9. The active graph excluded the embedded engine. The checked lock adds no package versions outside the union of the M1 workspace lock and reviewed M0 SDK lock.
+
+The default profile passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings`, and `cargo test --workspace --locked --offline -j 2`. Both HTTP route tests passed. Independent static review found no blocking issues after the app switched to sharing a single authenticated SDK session and bounded the SDK request channel.
+
+One SDK-enabled build passed in a network-disabled Linux ARM64 container using pinned Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. The built test executable ran `database::tests::readiness_fails_closed_when_database_is_unavailable` and passed. With the digest-verified patched server, the built app rejected an invalid Viewer password at startup. The loopback HTTP smoke observed `200 ready` with the seeded record, `503 database unavailable` after deletion, and `200 ready` after restoration. `/healthz` returned `200 ok` before and during the readiness failure.
+
+Broad supply-chain checks were skipped. Full migration and CRUD acceptance for M2-01 remains open.
 
 ## Work log
 
@@ -58,3 +73,4 @@ cargo llvm-cov -p mira --locked --offline -j 2 --json --summary-only
 | 2026-12-04 | ADR 0004 approval and M1 HTTP baseline | Locked workspace build, route tests, loopback smoke, artifact digest | M1-01 done. M1-02 in progress |
 | 2026-12-04 | Minimal CI workflow | YAML validation, local workflow commands, independent review | Hosted CI and full supply-chain checks pending |
 | 2026-12-04 | GitHub README and verification badges | Hosted CI run #1 and measured library line coverage | Hosted CI passed. Both route tests ran under coverage instrumentation |
+| 2026-12-04 | M2-01 initial SurrealDB integration | [SDK build, regression, HTTP smoke, and graph verification](#m2-surrealdb-reference-profile) | Server fixture and SDK-enabled app verification passed |

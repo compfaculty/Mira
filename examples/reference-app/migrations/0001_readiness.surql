@@ -1,0 +1,3 @@
+DEFINE TABLE IF NOT EXISTS mira_probe SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD IF NOT EXISTS ready ON TABLE mira_probe TYPE bool;
+UPSERT ONLY mira_probe:ready SET ready = true;

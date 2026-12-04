@@ -5,7 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+surrealdb = ["dep:surrealdb", "tokio/time"]
+
 [dependencies]
 axum.workspace = true
 mira = { path = "../../crates/mira" }
+surrealdb = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["macros", "net", "rt"] }
+
+[dev-dependencies]
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }

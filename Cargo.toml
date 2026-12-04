@@ -9,4 +9,5 @@ publish = false
 
 [workspace.dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
+surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"] }
 tokio = { version = "=1.54.1", default-features = false }
