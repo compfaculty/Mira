@@ -10,49 +10,56 @@ use axum::{
 use surrealdb::{
     Surreal,
     engine::remote::ws::{Client, Ws},
-    opt::auth::Database,
+    opt::auth::{Credentials, Record, Signin},
+    types::object,
 };
 use tokio::time::timeout;
 
-const DATABASE: &str = "mira_reference";
+pub(super) const DATABASE: &str = "mira_reference";
 
 pub(super) async fn router() -> io::Result<Router> {
-    let password = env::var("MIRA_REFERENCE_DB_PASSWORD")
+    let password = required_env("MIRA_REFERENCE_DB_PASSWORD")?;
+    let db = connect(Record {
+        namespace: DATABASE.into(),
+        database: DATABASE.into(),
+        access: "mira_reference_runtime".into(),
+        params: object! { password: password },
+    })
+    .await?;
+
+    // Cloning the SDK handle creates a new database session.
+    let db = Arc::new(db);
+    Ok(readiness_router(db.clone()).merge(crate::items::router(db)))
+}
+
+pub(super) fn required_env(name: &str) -> io::Result<String> {
+    env::var(name)
         .ok()
-        .filter(|password| !password.is_empty())
+        .filter(|value| !value.is_empty())
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "MIRA_REFERENCE_DB_PASSWORD must be set to a nonempty UTF-8 value",
+                format!("{name} must be set to a nonempty UTF-8 value"),
             )
-        })?;
+        })
+}
 
-    let db = timeout(Duration::from_secs(5), async {
+pub(super) async fn connect(credentials: impl Credentials<Signin>) -> io::Result<Surreal<Client>> {
+    timeout(Duration::from_secs(5), async {
         let db = Surreal::new::<Ws>("127.0.0.1:8000")
             .with_capacity(16)
             .await?;
-        db.signin(Database {
-            namespace: DATABASE.into(),
-            database: DATABASE.into(),
-            username: "mira_reader".into(),
-            password,
-        })
-        .await?;
+        db.signin(credentials).await?;
         db.use_ns(DATABASE).use_db(DATABASE).await?;
         Ok::<_, surrealdb::Error>(db)
     })
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "SurrealDB startup timed out"))?
-    .map_err(|_| io::Error::other("SurrealDB connection or authentication failed"))?;
-
-    Ok(readiness_router(db))
+    .map_err(|_| io::Error::other("SurrealDB connection or authentication failed"))
 }
 
-fn readiness_router(db: Surreal<Client>) -> Router {
-    // Cloning the SDK handle creates a new database session.
-    Router::new()
-        .route("/readyz", get(ready))
-        .with_state(Arc::new(db))
+fn readiness_router(db: Arc<Surreal<Client>>) -> Router {
+    Router::new().route("/readyz", get(ready)).with_state(db)
 }
 
 async fn ready(State(db): State<Arc<Surreal<Client>>>) -> impl IntoResponse {
@@ -81,7 +88,7 @@ mod tests {
 
     #[tokio::test]
     async fn readiness_fails_closed_when_database_is_unavailable() {
-        let app = mira::router().merge(readiness_router(Surreal::init()));
+        let app = mira::router().merge(readiness_router(Arc::new(Surreal::init())));
 
         for (path, status, body) in [
             (

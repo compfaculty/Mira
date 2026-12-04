@@ -9,9 +9,24 @@ use tokio::net::TcpListener;
 
 #[cfg(feature = "surrealdb")]
 mod database;
+#[cfg(feature = "surrealdb")]
+mod items;
+#[cfg(feature = "surrealdb")]
+mod migrations;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
+    #[cfg(feature = "surrealdb")]
+    if let Some(command) = std::env::args_os().nth(1) {
+        if command == "migrate" && std::env::args_os().len() == 2 {
+            return migrations::run().await;
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unknown command",
+        ));
+    }
+
     let app = mira::router();
     #[cfg(feature = "surrealdb")]
     let app = app.merge(database::router().await?);

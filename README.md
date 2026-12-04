@@ -12,7 +12,7 @@
 Mira aims to bring routing, persistence, authentication, administration, and background execution into one Rust framework. AI agents are planned as an optional runtime profile.
 
 > [!NOTE]
-> Mira is in early development. The Axum HTTP core serves liveness, and the reference app has an opt-in SurrealDB readiness probe. [Baseline decision](docs/adr/0004-baseline-selection.md)
+> Mira is in early development. The Axum HTTP core serves liveness, and the reference app has an opt-in SurrealDB profile with migrations, readiness, and item CRUD. [Baseline decision](docs/adr/0004-baseline-selection.md)
 
 ## Quickstart
 
@@ -41,15 +41,36 @@ printf '%s  %s\n' fcd3daedd6153c53da44846da549ff5ba1d80d6694a3b20afde400124282d0
     --deny-funcs=string::html::sanitize 'surrealkv://mira-reference.db?sync=every'
 ```
 
-Using the operator account, define the `mira_reference` namespace and the `mira_reference` database within it, then apply the [readiness migration](examples/reference-app/migrations/0001_readiness.surql) in that database. Create `mira_reader` in the same database with `DEFINE USER mira_reader ON DATABASE PASSWORD '…' ROLES VIEWER` through your administrative client. Supply the real password through your secret provisioning channel and keep it out of command history and migration files.
+Using the operator account, define the `mira_reference` namespace and the `mira_reference` database within it. Create a database-scoped user with the `OWNER` role for migrations. Supply that user's credentials as `MIRA_REFERENCE_MIGRATION_USER` and `MIRA_REFERENCE_MIGRATION_PASSWORD` in the migration process.
 
-Run the app in a separate process with `MIRA_REFERENCE_DB_PASSWORD` set to the Viewer password. Both services bind to IPv4 loopback and the app connects over a local WebSocket.
+```sh
+cargo run --locked -p mira-reference-app --features surrealdb -- migrate
+```
+
+Run migrations before starting the app. The command applies [the migrations](examples/reference-app/migrations/) in version order and records each version in the same transaction as its changes. A successful rerun skips applied versions. Append new versions without editing applied files. On the first upgrade from the manually provisioned readiness profile, migration 0001 records that baseline and sets the readiness record to `true`.
+
+Provision the runtime identity through your administrative client in the same database. Bind a new service password as `$password` to the query below. Keep the password out of migration files and command history.
+
+```surql
+CREATE ONLY mira_service:reference SET password_hash = crypto::argon2::generate($password);
+```
+
+Run the app in a separate process with `MIRA_REFERENCE_DB_PASSWORD` set to this service password. Existing Viewer credentials need to be replaced with the provisioned service password for this profile. Both services bind to IPv4 loopback and the app connects over a local WebSocket.
 
 ```sh
 cargo run --locked -p mira-reference-app --features surrealdb
 ```
 
 `GET /readyz` on port 3000 returns `200 ready` when it can read the seeded `mira_probe:ready` record. An absent record or failed read returns `503 database unavailable`. `GET /healthz` reports process liveness. Startup fails if database authentication or connection setup fails. The default profile runs without SurrealDB.
+
+Use the literal origin `http://127.0.0.1:3000` for the local CRUD fixture. Its HTTP routes are available to local callers, so keep this profile off reverse proxies and shared ports.
+
+- `POST /items` accepts JSON such as `{"title":"Example"}` and returns 201 with the generated `id` and `title`.
+- `GET /items/{id}` returns the item.
+- `PUT /items/{id}` replaces its title and returns the updated item.
+- `DELETE /items/{id}` removes the item and returns 204.
+
+Titles are trimmed and must contain 1 to 100 characters. Requests for an absent item return 404. A database failure or timeout returns 503. A timed-out write can still commit, so check its outcome before retrying.
 
 ## Development
 

@@ -8,7 +8,7 @@ Last updated: 2026-12-04.
 - Infinity: preferred external dependency, subject to evaluation; no integration performed.
 - Milestone M0: research delivered and baseline gate closed. See the [baseline report](../docs/research/baseline-report.md), [dependency inventory](../docs/research/dependency-inventory.md), [Infinity report](../docs/research/infinity-report.md), and [risk register](../docs/research/risk-register.md).
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
-- Milestone M2: M2-01 started with an opt-in, database-backed readiness route in the reference app. [Verification](#m2-surrealdb-reference-profile)
+- Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -48,7 +48,7 @@ cargo llvm-cov -p mira --locked --offline -j 2 --json --summary-only
 
 ## M2 SurrealDB reference profile
 
-The opt-in `surrealdb` feature adds `GET /readyz` to the loopback reference app. It reads the seeded readiness record over WebSocket with a database-scoped Viewer account. The app receives the Viewer password through its environment and bounds connection setup and readiness waits. An operator applies `0001_readiness.surql` separately. [Setup](../README.md#surrealdb-reference-profile)
+The initial opt-in `surrealdb` profile added `GET /readyz` to the loopback reference app. It read the seeded readiness record over WebSocket with a database-scoped Viewer account. The app received the Viewer password through its environment and bounded connection setup and readiness waits. An operator applied `0001_readiness.surql` separately.
 
 The retained binary matched the approved SHA-256 and reported `4.0.1 for linux on aarch64`. In a disposable, network-disabled Linux ARM64 container with SurrealKV and the required capability denials, the versioned migration applied twice, the Viewer read the record, an invalid password failed, and the Viewer could not change the stored value. The read returned an empty result after an operator deleted the record. Reapplying the migration and restarting SurrealDB preserved the seeded value.
 
@@ -58,7 +58,15 @@ The default profile passed `cargo fmt --all -- --check`, `cargo clippy --workspa
 
 One SDK-enabled build passed in a network-disabled Linux ARM64 container using pinned Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. The built test executable ran `database::tests::readiness_fails_closed_when_database_is_unavailable` and passed. With the digest-verified patched server, the built app rejected an invalid Viewer password at startup. The loopback HTTP smoke observed `200 ready` with the seeded record, `503 database unavailable` after deletion, and `200 ready` after restoration. `/healthz` returned `200 ok` before and during the readiness failure.
 
-Broad supply-chain checks were skipped. Full migration and CRUD acceptance for M2-01 remains open.
+Broad supply-chain checks were skipped.
+
+## M2 reference migrations and CRUD
+
+The reference app runs an explicit `migrate` command with a database Owner credential. Each ordered migration and its version record commit together. The serving process uses a separate record credential scoped to the readiness read and item CRUD. The item routes accept bounded JSON on the literal loopback origin. [Setup and API](../README.md#surrealdb-reference-profile)
+
+The digest-verified patched SurrealDB 4.0.1 server ran in a disposable, network-disabled Linux ARM64 fixture. Tests covered fresh setup, upgrade from a manually applied 0001, rollback on an intentional 0002 schema conflict, successful retry, and replay that preserved probe state. HTTP checks covered create, read, update, delete, missing records, invalid titles, oversized bodies, and readiness. Invalid runtime credentials were rejected. The runtime identity could neither read the service password hash or migration ledger nor change readiness or issue DDL.
+
+The SDK-enabled test binaries were built offline using Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. Four route and validation tests passed. The default profile passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings`, and `cargo test --workspace --locked --offline -j 2`. Independent static review found no blocking issues. The only new locked package was Axum's JSON error-path helper, `serde_path_to_error 0.1.20`, whose cached archive matched the lockfile checksum. Broad supply-chain audits were skipped.
 
 ## Work log
 
@@ -74,3 +82,4 @@ Broad supply-chain checks were skipped. Full migration and CRUD acceptance for M
 | 2026-12-04 | Minimal CI workflow | YAML validation, local workflow commands, independent review | Hosted CI and full supply-chain checks pending |
 | 2026-12-04 | GitHub README and verification badges | Hosted CI run #1 and measured library line coverage | Hosted CI passed. Both route tests ran under coverage instrumentation |
 | 2026-12-04 | M2-01 initial SurrealDB integration | [SDK build, regression, HTTP smoke, and graph verification](#m2-surrealdb-reference-profile) | Server fixture and SDK-enabled app verification passed |
+| 2026-12-04 | M2-01 versioned migrations and CRUD | [Fresh, upgrade, rollback, and HTTP verification](#m2-reference-migrations-and-crud) | Reference app acceptance passed |
