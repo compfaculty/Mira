@@ -68,6 +68,16 @@ The digest-verified patched SurrealDB 4.0.1 server ran in a disposable, network-
 
 The SDK-enabled test binaries were built offline using Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. Four route and validation tests passed. The default profile passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings`, and `cargo test --workspace --locked --offline -j 2`. Independent static review found no blocking issues. The only new locked package was Axum's JSON error-path helper, `serde_path_to_error 0.1.20`, whose cached archive matched the lockfile checksum. Broad supply-chain audits were skipped.
 
+## Canceled multi-engine coding agent pilot
+
+The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
+
+### Task 1. Clarify the liveness quickstart
+
+Selected the [README quickstart](../README.md#quickstart) for a one-line clarification that distinguishes HTTP 200 from the `ok` response body. Prepared a synthetic example in a disposable directory outside the Mira checkout. The bundled Junie CLI listed `junie-lite`, but the run stopped with `Cannot find authorization` before producing a response. An isolated Air session could not be established from the folder picker. No Mira content was submitted to Junie.
+
+The retry was canceled before Junie produced a diff. `cargo test -p mira --locked --offline` passed both HTTP tests during the initial attempt, including the status and body assertion.
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |

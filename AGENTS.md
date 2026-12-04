@@ -4,7 +4,7 @@
 
 Mira is an independent, self-hostable, batteries-included Rust web framework with optional first-class AI execution. Build generic infrastructure only. Do not import any owner's business logic, data, integrations or private application code. English only for documentation, source comments, CLI output, errors, issue descriptions and commit messages.
 
-Read README.md, plans/status.md, the roadmap, relevant specification and accepted ADRs before changes. Proposed decisions are not authorization to implement them. The owner chooses the baseline, release scope, new major dependencies, public API breaking changes and publication.
+For routine changes, start with the relevant backlog item if one exists, affected source and tests, and any specification or accepted ADR that governs the behavior. Read README.md, plans/status.md, and the roadmap when the change affects milestone scope, architecture, or release decisions. Proposed decisions are not authorization to implement them. The owner chooses the baseline, release scope, new major dependencies, public API breaking changes and publication.
 
 ## Engineering rules
 
@@ -25,6 +25,12 @@ Read README.md, plans/status.md, the roadmap, relevant specification and accepte
 4. Run relevant checks, report exact commands and outcomes; explicitly label unavailable checks. Do not claim a check passed if not executed.
 5. Obtain independent review for security-sensitive changes. Reviewers inspect actual diffs and tests rather than merely accepting the implementer's summary.
 6. Update plans/status.md and the backlog item with evidence. Do not merge, publish, force-push, rewrite shared history or run destructive commands without authorization.
+
+## Codex workflow
+
+- Use Codex as the sole coding agent for Mira. Give it one task per chat with the relevant files, observable acceptance criteria, and a focused check. Start bounded work with Sol at Medium reasoning and Standard speed. Increase reasoning or use Astra when complexity warrants it.
+- Run focused tests first and surface failing assertions and relevant diagnostics. Review the diff and require the usual CI checks before accepting it.
+- If work pauses, leave a short checkpoint with the diff location, checks run, blockers, and next step.
 
 ## Verification after a real workspace exists
 
