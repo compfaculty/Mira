@@ -25,7 +25,17 @@ The downloaded patched sources agree with the advisory dispositions. The zstd-sa
 - The [M0 Record fixture](m0-record-checks.py) and Rust remote SDK smoke both exited 0 against that executable. Persistent SurrealKV used `sync=every` in a disposable, network-disabled container. The fixture covered populated schema migration, permission denials, search, atomic audit, concurrent claims, stale settlement, forced restart, and HTTP logical restore. The SDK covered bound parameters, typed decoding, and transaction cancellation over WebSocket.
 - A benign gRPC capabilities request returned status 0. MCP returned HTTP 404. The sanitizer invocation and Surrealism module definition were rejected. The first startup attempt rejected `--deny-scripting` because scripting was compiled out. The passing run omitted that flag and retained `--deny-net --deny-http=mcp --deny-experimental=surrealism --deny-funcs=string::html::sanitize`.
 
-The binary is an unoptimized development build. Release-profile reproducibility, deployment qualification, residual advisory review, and owner approval remain open. Raw outputs and the local binary are in `/private/tmp/mira-m0-rebuild.pUWXwjaC/output`.
+These results are for the unoptimized development build. The optimized build was verified separately below.
+
+## Optimized release verification
+
+The unmodified upstream release settings use fat LTO and one codegen unit. That attempt exited 101 after rustc received SIGKILL while compiling `surrealdb-core` near the 7.75 GiB Docker VM memory limit. It produced no final executable. The bounded `--release` build exited 0 in 11 minutes 11 seconds with cross-crate LTO disabled and 16 codegen units. It retained upstream `opt-level=3`, `panic=abort`, stripping, the reviewed lockfile, and the same `storage-surrealkv,cli` features.
+
+- The exact optimized executable reported `4.0.1 for linux on aarch64`. SHA-256 is `fcd3daedd6153c53da44846da549ff5ba1d80d6694a3b20afde400124282d0f6`. ELF inspection confirmed AArch64 and only libc, libm, and libgcc as shared dependencies. The offline binary scanner exited 2 because it could not recover Rust dependency metadata. The locked build, feature-scoped dependency tree, and tested binary digest establish the evidence for this artifact.
+- The `Record` fixture and Rust SDK WebSocket smoke passed against the optimized binary. The same run verified forced restart, job fencing, workflow resume, logical backup/import into a separate SurrealKV instance, and the restored audit and workflow state. The two database containers had no external networking or host bind mounts.
+- Uncompressed and zstd-compressed gRPC capability requests returned status 0. The selected build returned HTTP 404 on MCP and rejected Surrealism plus both function and method forms of the HTML sanitizer. These checks validate the tested server configuration. Production ingress policy and performance remain for the deployment review.
+
+Raw build and runtime output, feature trees, audit results, and the tested release binary are retained under `/private/tmp/mira-m0-rebuild.pUWXwjaC/output`. This is a local ARM64 artifact. Owner approval and artifact delivery policy remain open.
 
 ## Reproduction
 
@@ -47,3 +57,28 @@ cargo-audit audit --no-fetch -d "$advisory_db" --file "$lock" --json
 ```
 
 This recipe pins the inputs and reproduces the selected dependency graph. It does not establish independently reproducible binary bytes.
+
+For the bounded optimized build, use the same locked inputs and isolation. Cargo's release profile retains `opt-level=3`, `panic=abort`, and stripping. These overrides adjust code generation for the build VM:
+
+```sh
+export CARGO_BUILD_JOBS=2 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+cargo build --manifest-path "$manifest" --locked --offline --release -p surreal-db \
+  --bin surreal --no-default-features --features storage-surrealkv,cli
+```
+
+## Residual server and SDK triage
+
+Rechecked the exact server lock and remote `surrealdb 4.0.1` SDK lock with RustSec at `9f3c50ad6a9b0dd1c74c5a15e16df52c7e29604c`. The remote SDK uses `protocol-ws,rustls` without default features. Its lock SHA-256 is `58ee1bc2b45ebc59389031f0bb693b1f0ebbdc9f832df78b0964a99d9d1d0dc1`. Package findings were intersected by name and version with the Linux ARM64 normal/build trees. The workspace audit exited 1. The SDK audit exited 0 and retained warnings. The selected server tree has one vulnerability match and 13 informational warnings. The selected SDK tree has zero vulnerability matches and 11 informational warnings. The SDK lock's `atomic-polyfill 1.0.3` and `heapless 0.6.1/0.7.17` findings fall outside that ARM64 build. This assessment is limited to the reviewed graph and deployment controls.
+
+| Match | Exposure and disposition |
+|---|---|
+| [RUSTSEC-2026-0533](https://rustsec.org/advisories/RUSTSEC-2026-0533.html), server `ammonia 4.2.4` | **Conditional.** The vulnerable HTML sanitizer is present. Function and method syntax resolve to `string::html::sanitize`; the capability deny rejected both with harmless input. Keep that denial, escape database strings in Mira views, and restrict direct database access to trusted services and operators. Upgrade to the registry's `4.2.5` or later and retest before enabling database HTML sanitization. |
+| [RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486.html), server `rustix 1.1.5` | **Affected API not observed.** The `fs` feature is enabled. The selected reverse dependencies are SurrealKV, RocksDB compatibility, tempfile, and terminal-size handling. Their inspected source uses locking, file metadata and temporary-file operations, or terminal ioctls. None calls the six affected extended-attribute APIs. The private profile accepts operator-controlled storage and backups. Move to the published `1.1.6` or later in a reviewed lock update. |
+| [0574](https://rustsec.org/advisories/RUSTSEC-2026-0574.html), [0575](https://rustsec.org/advisories/RUSTSEC-2026-0575.html), [0576](https://rustsec.org/advisories/RUSTSEC-2026-0576.html), [0578](https://rustsec.org/advisories/RUSTSEC-2026-0578.html), [0579](https://rustsec.org/advisories/RUSTSEC-2026-0579.html), [0580](https://rustsec.org/advisories/RUSTSEC-2026-0580.html), [0581](https://rustsec.org/advisories/RUSTSEC-2026-0581.html) and [0582](https://rustsec.org/advisories/RUSTSEC-2026-0582.html), server and SDK `heapless 0.8.0` | **Affected API not observed.** The sole immediate consumer in both trees is `rstar 0.12.2`. Its source imports the heapless binary heap for nearest-neighbor search. The affected APIs are sorted linked lists, SPSC, index maps, deques and pools. The zeroize feature is absent. The deque conversion entry also lists a function-version range starting at `0.9.2`. |
+| [RUSTSEC-2026-0577](https://rustsec.org/advisories/RUSTSEC-2026-0577.html), server and SDK `heapless 0.8.0` | **Reviewed related path.** `rstar` spills its fixed heap through `into_vec()`, which uses the affected owning iterator. The bug requires a panicking element destructor and unwinding. The reviewed heap entries hold a borrowed node and numeric distance, so the triggering destructor is absent. The server profile uses panic abort. The SDK assessment relies on those concrete element types, independent of panic strategy. |
+| [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) and [RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542.html), server and SDK `chrono 0.4.45` and `humantime 2.4.0` | **Maintenance watch.** The advisory entries report maintenance status and list no fixed releases. Keep tracked versions in the inventory and follow upstream replacements or updates. |
+| [RUSTSEC-2026-0249](https://rustsec.org/advisories/RUSTSEC-2026-0249.html), server `smartstring 1.0.1` | **Maintenance watch.** The upstream repository is archived. Keep it in dependency monitoring and review replacement through upstream. |
+
+The SDK also includes `heapless 0.9.4` through `rstar 0.14.0`. The older `rstar 0.12.2 → heapless 0.8.0` branch remains through `revision 0.30.0 → geo 0.32.0`. A scratch resolution of the published SDK `4.0.2` retained that older branch. No newer compatible 0.12.x rstar release was listed in the registry. Reassess when upstream's geometry stack moves to a patched heapless. Keep these RustSec entries visible and rerun the source and feature analysis when the target, enabled features, or inbound data boundaries change.
+
+Source checks used the pinned `rstar` nearest-neighbor heap and its backing `heapless` iterator, plus the `rustix` consumers named above. Reproduce the reverse-dependency checks with the same target and normal/build edges as the server tree and `cargo tree --invert heapless@0.8.0`, `--invert rustix@1.1.5`, or `--invert ammonia@4.2.4`. Use the pinned scratch SDK lock to compare the remote-client graph. [rstar nearest-neighbor implementation](https://docs.rs/crate/rstar/0.12.2/source/src/algorithm/nearest_neighbor.rs) · [heapless vector implementation](https://docs.rs/crate/heapless/0.8.0/source/src/vec.rs)
