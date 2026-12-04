@@ -63,14 +63,30 @@ cargo run --locked -p mira-reference-app --features surrealdb
 
 `GET /readyz` on port 3000 returns `200 ready` when it can read the seeded `mira_probe:ready` record. An absent record or failed read returns `503 database unavailable`. `GET /healthz` reports process liveness. Startup fails if database authentication or connection setup fails. The default profile runs without SurrealDB.
 
-Use the literal origin `http://127.0.0.1:3000` for the local CRUD fixture. Its HTTP routes are available to local callers, so keep this profile off reverse proxies and shared ports.
+### Reference app sign-in
 
-- `POST /items` accepts JSON such as `{"title":"Example"}` and returns 201 with the generated `id` and `title`.
+After applying migration 0003, provision users through your administrative client. Bind `$username` and `$password` through that client. Usernames contain up to 64 lowercase ASCII letters, digits, underscores, or hyphens. Let SurrealDB generate each user's record ID so that replacing a username creates a distinct identity.
+
+```surql
+CREATE ONLY mira_user SET username = $username, password_hash = crypto::argon2::generate($password);
+```
+
+`POST /login` takes JSON with `username` and `password` and sets an HttpOnly, SameSite=Strict cookie. The password must fit in 256 UTF-8 bytes. Sessions expire after 30 minutes, and a new login replaces that user's prior session. `POST /logout` revokes the presented session and clears the cookie. The loopback login endpoint allows one verification attempt per second per app process. The database service identity can read user password hashes for database-side verification, so protect its credential alongside the operator credential.
+
+Use the literal origin `http://127.0.0.1:3000` and send it as the `Origin` header on login, logout, and item mutations. This loopback HTTP profile assumes trusted local services, including other ports on that host. Keep it off reverse proxies and shared hosts. A request already admitted with a valid session may finish after concurrent logout or session rotation.
+
+- `POST /items` accepts JSON such as `{"title":"Example"}` and returns 201 with the generated `id` and `title`. The signed-in user becomes the owner.
 - `GET /items/{id}` returns the item.
 - `PUT /items/{id}` replaces its title and returns the updated item.
 - `DELETE /items/{id}` removes the item and returns 204.
 
-Titles are trimmed and must contain 1 to 100 characters. Requests for an absent item return 404. A database failure or timeout returns 503. A timed-out write can still commit, so check its outcome before retrying.
+Titles are trimmed and must contain 1 to 100 characters. Requests without a valid session return 401. Absent items, ownerless items from M2-01, and items owned by another user return 404. An operator can assign owners to legacy records through the administrative client. A database failure or timeout returns 503. A timed-out write can still commit, so check its outcome before retrying.
+
+To run the session denial-path test, provision synthetic users `alice` and `bob` in a disposable instance. Set `MIRA_TEST_ALICE_PASSWORD` and `MIRA_TEST_BOB_PASSWORD`, then run this command from the repository root with the app running on loopback.
+
+```sh
+python3 -B examples/reference-app/tests/session_http.py
+```
 
 ## Development
 

@@ -1,4 +1,4 @@
-use std::{env, io, sync::Arc, time::Duration};
+use std::{env, future::IntoFuture, io, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -16,6 +16,8 @@ use surrealdb::{
 use tokio::time::timeout;
 
 pub(super) const DATABASE: &str = "mira_reference";
+pub(super) type HttpError = (StatusCode, &'static str);
+pub(super) const UNAVAILABLE: HttpError = (StatusCode::SERVICE_UNAVAILABLE, "database unavailable");
 
 pub(super) async fn router() -> io::Result<Router> {
     let password = required_env("MIRA_REFERENCE_DB_PASSWORD")?;
@@ -29,7 +31,18 @@ pub(super) async fn router() -> io::Result<Router> {
 
     // Cloning the SDK handle creates a new database session.
     let db = Arc::new(db);
-    Ok(readiness_router(db.clone()).merge(crate::items::router(db)))
+    Ok(readiness_router(db.clone())
+        .merge(crate::items::router(db.clone()))
+        .merge(crate::sessions::router(db)))
+}
+
+pub(super) async fn request<T>(
+    operation: impl IntoFuture<Output = surrealdb::Result<T>>,
+) -> Result<T, HttpError> {
+    timeout(Duration::from_secs(2), operation.into_future())
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|_| UNAVAILABLE)
 }
 
 pub(super) fn required_env(name: &str) -> io::Result<String> {

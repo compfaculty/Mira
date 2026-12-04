@@ -14,6 +14,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0001_readiness.surql"),
     ),
     ("0002_items", include_str!("../migrations/0002_items.surql")),
+    (
+        "0003_sessions",
+        include_str!("../migrations/0003_sessions.surql"),
+    ),
 ];
 
 pub(super) async fn run() -> io::Result<()> {

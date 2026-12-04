@@ -13,6 +13,8 @@ mod database;
 mod items;
 #[cfg(feature = "surrealdb")]
 mod migrations;
+#[cfg(feature = "surrealdb")]
+mod sessions;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {

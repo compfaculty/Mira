@@ -18,7 +18,7 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M1-01 | M1 | Establish the clean Axum core — done | Pinned Rust and dependency provenance, locked build, reference app smoke and route tests. [Verification](status.md#m1-http-baseline) |
 | M1-02 | M1 | Establish checks and supply-chain records — in progress | Minimal CI passed locally and on GitHub. Full supply-chain policy checks pending. [Verification](status.md#m1-baseline-ci) |
 | M2-01 | M2 | Generic reference app and DB — done | Tested versioned migrations, readiness, and item CRUD. [Evidence](status.md#m2-reference-migrations-and-crud) |
-| M2-02 | M2 | Auth/policy and secure defaults | Denial-path and session tests |
+| M2-02 | M2 | Auth/policy and secure defaults — in progress | Loopback sessions and owner-based CRUD passed denial-path tests. Production authentication and policy remain open. [Evidence](status.md#m2-reference-sessions-and-authorization) |
 | M2-03 | M2 | CLI/scaffold verification | Generated app compiles and runs |
 | M2-04 | M2 | [Built-in HTTPS](../docs/specs/web-foundations.md#https) | Scaffold runs with operator-supplied certs. Opt-in Let's Encrypt issuance and renewal are verified. Failed TLS configuration and untrusted forwarded headers are rejected. |
 | M2-05 | M2 | [Authenticator-app two-factor authentication](../docs/specs/web-foundations.md#user-authentication) | Built-in QR enrollment, login and recovery work in the scaffold. Replay, brute force, partial-session access and recovery-code reuse are denied. |

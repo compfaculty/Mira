@@ -1,35 +1,36 @@
-use std::{future::IntoFuture, sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
-    http::{StatusCode, header},
-    middleware::{self, Next},
-    response::Response,
+    extract::{DefaultBodyLimit, Path, State},
+    http::StatusCode,
+    middleware,
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use surrealdb::{
     Surreal,
     engine::remote::ws::Client,
+    method::Query,
     types::{RecordId, RecordIdKey, SurrealValue},
 };
-use tokio::time::timeout;
+
+use crate::{
+    database::{self, HttpError, UNAVAILABLE},
+    sessions::{Principal, local_request},
+};
 
 const TABLE: &str = "mira_item";
-type Error = (StatusCode, &'static str);
-const UNAVAILABLE: Error = (StatusCode::SERVICE_UNAVAILABLE, "database unavailable");
-const NOT_FOUND: Error = (StatusCode::NOT_FOUND, "item not found");
+const NOT_FOUND: HttpError = (StatusCode::NOT_FOUND, "item not found");
 
-#[derive(Deserialize, SurrealValue)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[surreal(crate = "surrealdb::types")]
 struct ItemInput {
     title: String,
 }
 
 impl ItemInput {
-    fn validate(self) -> Result<Self, Error> {
+    fn validate(self) -> Result<Self, HttpError> {
         let title = self.title.trim();
         if title.is_empty() || title.chars().count() > 100 {
             return Err((
@@ -57,7 +58,7 @@ struct Item {
 }
 
 impl TryFrom<StoredItem> for Item {
-    type Error = Error;
+    type Error = HttpError;
 
     fn try_from(stored: StoredItem) -> Result<Self, Self::Error> {
         let RecordIdKey::String(id) = stored.id.key else {
@@ -75,22 +76,11 @@ pub(super) fn router(db: Arc<Surreal<Client>>) -> Router {
         .route("/items", post(create))
         .route("/items/{id}", get(read).put(update).delete(remove))
         .layer(DefaultBodyLimit::max(1024))
-        .layer(middleware::from_fn(local_host))
+        .layer(middleware::from_fn(local_request))
         .with_state(db)
 }
 
-async fn local_host(request: Request, next: Next) -> Result<Response, Error> {
-    if request
-        .headers()
-        .get(header::HOST)
-        .is_some_and(|host| host == "127.0.0.1:3000")
-    {
-        return Ok(next.run(request).await);
-    }
-    Err((StatusCode::BAD_REQUEST, "use 127.0.0.1:3000"))
-}
-
-fn record_id(id: String) -> Result<RecordId, Error> {
+fn record_id(id: String) -> Result<RecordId, HttpError> {
     if id.is_empty()
         || id.len() > 64
         || !id
@@ -102,109 +92,141 @@ fn record_id(id: String) -> Result<RecordId, Error> {
     Ok(RecordId::new(TABLE, id))
 }
 
-async fn find_item(
-    request: impl IntoFuture<Output = surrealdb::Result<Option<StoredItem>>>,
-) -> Result<Option<StoredItem>, Error> {
-    timeout(Duration::from_secs(1), request.into_future())
-        .await
-        .map_err(|_| UNAVAILABLE)?
-        .map_err(|_| UNAVAILABLE)
+async fn find_item(query: Query<'_, Client>) -> Result<Option<StoredItem>, HttpError> {
+    let mut response = database::request(query)
+        .await?
+        .check()
+        .map_err(|_| UNAVAILABLE)?;
+    let items: Vec<StoredItem> = response.take(0).map_err(|_| UNAVAILABLE)?;
+    Ok(items.into_iter().next())
 }
 
 async fn create(
     State(db): State<Arc<Surreal<Client>>>,
+    Principal(owner): Principal,
     Json(input): Json<ItemInput>,
-) -> Result<(StatusCode, Json<Item>), Error> {
-    let item = find_item(db.create(TABLE).content(input.validate()?))
-        .await?
-        .ok_or(UNAVAILABLE)?;
+) -> Result<(StatusCode, Json<Item>), HttpError> {
+    let item = find_item(
+        db.query("CREATE mira_item SET title = $title, owner = $owner")
+            .bind(("title", input.validate()?.title))
+            .bind(("owner", owner)),
+    )
+    .await?
+    .ok_or(UNAVAILABLE)?;
     Ok((StatusCode::CREATED, Json(item.try_into()?)))
 }
 
 async fn read(
     State(db): State<Arc<Surreal<Client>>>,
+    Principal(owner): Principal,
     Path(id): Path<String>,
-) -> Result<Json<Item>, Error> {
-    let item = find_item(db.select(record_id(id)?))
-        .await?
-        .ok_or(NOT_FOUND)?;
+) -> Result<Json<Item>, HttpError> {
+    let item = find_item(
+        db.query("SELECT id, title FROM $item WHERE owner = $owner")
+            .bind(("item", record_id(id)?))
+            .bind(("owner", owner)),
+    )
+    .await?
+    .ok_or(NOT_FOUND)?;
     Ok(Json(item.try_into()?))
 }
 
 async fn update(
     State(db): State<Arc<Surreal<Client>>>,
+    Principal(owner): Principal,
     Path(id): Path<String>,
     Json(input): Json<ItemInput>,
-) -> Result<Json<Item>, Error> {
-    let item = find_item(db.update(record_id(id)?).content(input.validate()?))
-        .await?
-        .ok_or(NOT_FOUND)?;
+) -> Result<Json<Item>, HttpError> {
+    let item = find_item(
+        db.query("UPDATE $item SET title = $title WHERE owner = $owner")
+            .bind(("item", record_id(id)?))
+            .bind(("title", input.validate()?.title))
+            .bind(("owner", owner)),
+    )
+    .await?
+    .ok_or(NOT_FOUND)?;
     Ok(Json(item.try_into()?))
 }
 
 async fn remove(
     State(db): State<Arc<Surreal<Client>>>,
+    Principal(owner): Principal,
     Path(id): Path<String>,
-) -> Result<StatusCode, Error> {
-    find_item(db.delete(record_id(id)?))
-        .await?
-        .ok_or(NOT_FOUND)?;
+) -> Result<StatusCode, HttpError> {
+    find_item(
+        db.query("DELETE $item WHERE owner = $owner RETURN BEFORE")
+            .bind(("item", record_id(id)?))
+            .bind(("owner", owner)),
+    )
+    .await?
+    .ok_or(NOT_FOUND)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::{body::Body, http::Request};
+    use axum::{
+        body::Body,
+        http::{Request, header},
+    };
     use tower::ServiceExt;
 
     use super::*;
 
     #[tokio::test]
-    async fn rejects_invalid_requests_before_database_access() {
+    async fn requires_local_origin_and_authentication() {
         let app = router(Arc::new(Surreal::init()));
-        for (method, uri, host, body, status) in [
+        for (method, uri, host, origin, status) in [
             (
                 "POST",
                 "/items",
                 "example.test:3000",
-                r#"{"title":"valid"}"#,
+                "http://127.0.0.1:3000",
                 StatusCode::BAD_REQUEST,
             ),
             (
                 "POST",
                 "/items",
                 "127.0.0.1:3000",
-                r#"{"title":" "}"#,
-                StatusCode::UNPROCESSABLE_ENTITY,
+                "http://example.test",
+                StatusCode::FORBIDDEN,
             ),
             (
                 "POST",
                 "/items",
                 "127.0.0.1:3000",
-                r#"{"title":"valid","id":"unexpected"}"#,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (
-                "GET",
-                "/items/invalid%3Aid",
-                "127.0.0.1:3000",
-                "",
-                StatusCode::BAD_REQUEST,
+                "http://127.0.0.1:3000",
+                StatusCode::UNAUTHORIZED,
             ),
             (
                 "GET",
                 "/items/valid-id",
                 "127.0.0.1:3000",
                 "",
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                "PUT",
+                "/items/valid-id",
+                "127.0.0.1:3000",
+                "http://127.0.0.1:3000",
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                "DELETE",
+                "/items/valid-id",
+                "127.0.0.1:3000",
+                "http://127.0.0.1:3000",
+                StatusCode::UNAUTHORIZED,
             ),
         ] {
             let request = Request::builder()
                 .method(method)
                 .uri(uri)
                 .header(header::HOST, host)
+                .header(header::ORIGIN, origin)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body))
+                .body(Body::from(r#"{"title":"valid"}"#))
                 .unwrap();
             let response = app.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), status);

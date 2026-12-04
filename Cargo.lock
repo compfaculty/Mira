@@ -1461,8 +1461,11 @@ name = "mira-reference-app"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hex",
  "mira",
+ "rand 0.10.4",
  "serde",
+ "sha2",
  "surrealdb",
  "tokio",
  "tower",

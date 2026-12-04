@@ -1,6 +1,6 @@
 # Current status
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-05.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -9,6 +9,7 @@ Last updated: 2026-12-04.
 - Milestone M0: research delivered and baseline gate closed. See the [baseline report](../docs/research/baseline-report.md), [dependency inventory](../docs/research/dependency-inventory.md), [Infinity report](../docs/research/infinity-report.md), and [risk register](../docs/research/risk-register.md).
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
 - Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
+- M2-02 started with session authentication and owner-based authorization for the reference app's CRUD routes. [Verification](#m2-reference-sessions-and-authorization)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -68,6 +69,16 @@ The digest-verified patched SurrealDB 4.0.1 server ran in a disposable, network-
 
 The SDK-enabled test binaries were built offline using Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. Four route and validation tests passed. The default profile passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings`, and `cargo test --workspace --locked --offline -j 2`. Independent static review found no blocking issues. The only new locked package was Axum's JSON error-path helper, `serde_path_to_error 0.1.20`, whose cached archive matched the lockfile checksum. Broad supply-chain audits were skipped.
 
+## M2 reference sessions and authorization
+
+Migration 0003 adds operator-provisioned users, one active session per user, and item ownership. SurrealDB verifies Argon2 password hashes and persists SHA-256 digests of opaque session tokens. The app checks expiry and ownership, requires the literal loopback origin for mutations, and returns 404 for absent, ownerless, or other users' items. Legacy rows remain stored for operator assignment. [Setup and test command](../README.md#reference-app-sign-in)
+
+The approved, digest-verified patched SurrealDB 4.0.1 server ran in disposable, network-disabled Linux ARM64 containers. Fresh and upgraded databases passed five SDK-enabled Rust tests and the two-user HTTP denial-path test. HTTP verification denied missing and malformed cookies, invalid passwords, missing and foreign origins, cross-user reads and writes, superseded cookies, and logged-out or expired sessions. It also verified the stored digest, legacy row preservation, and session survival across a server and app restart.
+
+The SDK-enabled binaries built with Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. Formatting, default-profile Clippy and workspace tests, and `git diff --check` passed. Independent static review found no blocking issue for the loopback profile. The lockfile adds direct references to already locked versions of `hex`, `rand`, and `sha2`. Broad supply-chain audits were skipped.
+
+The loopback profile trusts local services and the database runtime identity. Its login throttle is process-local and shared by all users. Password verification can take longer for a known username than for an unknown one. A request already admitted may finish after concurrent revocation. Production authentication and authorization work remains open under M2-02.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -93,3 +104,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-04 | GitHub README and verification badges | Hosted CI run #1 and measured library line coverage | Hosted CI passed. Both route tests ran under coverage instrumentation |
 | 2026-12-04 | M2-01 initial SurrealDB integration | [SDK build, regression, HTTP smoke, and graph verification](#m2-surrealdb-reference-profile) | Server fixture and SDK-enabled app verification passed |
 | 2026-12-04 | M2-01 versioned migrations and CRUD | [Fresh, upgrade, rollback, and HTTP verification](#m2-reference-migrations-and-crud) | Reference app acceptance passed |
+| 2026-12-05 | M2-02 reference sessions and CRUD authorization | [Session, ownership, and denial-path verification](#m2-reference-sessions-and-authorization) | Loopback reference profile passed. Production auth remains open |
