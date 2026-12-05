@@ -24,3 +24,9 @@ Set `MIRA_HTTP_MODE=https`, `MIRA_TLS_CERT` to the leaf-first PEM chain, and `MI
 Run the same Cargo command with those settings. Mira validates the certificate before opening the HTTPS listener and exits if validation fails. Restart after replacing the certificate files.
 
 On Unix, use `cargo run --locked --features acme` for Let's Encrypt staging HTTP-01. Set `MIRA_HTTP_MODE=acme`, `MIRA_ACME_ACCEPT_TOS=1` after accepting the subscriber terms, `MIRA_TLS_SERVER_NAME` to your public DNS hostname, and `MIRA_TLS_CA` to your staging issuer root bundle. Set `MIRA_ACME_STATE_DIR` to an app-owned directory with mode `0700`. Route public ports 80 and 443 to the app. Override the bind addresses with `MIRA_ACME_HTTP_BIND` and `MIRA_HTTPS_BIND` as needed. [Let's Encrypt staging instructions](https://letsencrypt.org/docs/staging-environment/)
+
+## Reverse-proxy HTTPS
+
+Set `MIRA_HTTP_MODE=proxy`, `MIRA_PUBLIC_ORIGIN` to the public HTTPS origin, and `MIRA_TRUSTED_PROXIES` to a comma-separated list of the proxies' exact TCP source IPs. The HTTP backend defaults to `127.0.0.1:3000`. Use `MIRA_PROXY_BIND` for a private backend address, and restrict ingress to the listed proxies.
+
+Configure the proxy to replace client values for `X-Forwarded-Proto` and `X-Forwarded-Host` with a single scheme from its client connection and the public authority. Mira uses the configured public origin for redirects.

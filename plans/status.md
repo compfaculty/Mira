@@ -13,6 +13,7 @@ Last updated: 2026-12-05.
 - M2-03 delivered an offline-capable CLI scaffold for a minimal loopback app. [Verification](#m2-minimal-app-scaffold)
 - M2-04 added supplied-certificate HTTPS to the scaffold and default reference app. [Verification](#m2-supplied-certificate-https)
 - M2-04 added an opt-in Let's Encrypt staging profile with locally verified HTTP-01 and renewal. [Verification](#m2-acme-http-01)
+- M2-04 added reverse-proxy HTTPS with a configured public origin and exact TCP-peer trust. [Verification](#m2-reverse-proxy-https)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -141,6 +142,26 @@ A freshly generated app resolved and checked the ACME feature offline. The suppl
 
 Independent review found a watch-lock deadlock on expiry and an unintended trust-root downgrade during initial dependency resolution. Expiry now drops the read guard before updating the certificate state, and the lockfile preserves every pre-existing version. The review verified archive hashes for the 23 added package versions. The ACME feature pins `instant-acme 0.8.5` (Apache-2.0) for protocol and account handling and `x509-parser 0.18.1` (MIT or Apache-2.0) for certificate validity dates. Automatic full advisory, license-policy, and vet checks remain open. [Client release](https://github.com/djc/instant-acme/releases/tag/0.8.5)
 
+## M2 reverse-proxy HTTPS
+
+Proxy mode admits HTTPS metadata from explicitly listed TCP peers. The router receives the configured public URI and Host with forwarding headers stripped. Other requests with a path get an origin-pinned 308. The SurrealDB reference binary rejected proxy mode before database initialization because its sessions require loopback development HTTP. [Operator setup](../README.md#serve-behind-a-reverse-proxy)
+
+The local TLS-terminating proxy returned `200 ok` over verified HTTPS and forwarded an HTTP request that received a 308 to the configured origin. Direct requests from an unlisted TCP peer received the same redirect with and without spoofed forwarding metadata, including when the spoofed scheme and host matched the public origin. The fixture also covered ambiguous or invalid forwarding values, absolute request targets, preserved query strings, and invalid startup configuration. Independent review found no blocking issue and reran the Rust tests and six loopback checks.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --locked --offline --features mira-reference-app/acme -j 2
+cargo test --locked --offline -p mira-reference-app --features acme,surrealdb -j 2
+python3 -B crates/mira/tests/proxy.py target/debug/mira-reference-app
+python3 -B crates/mira/tests/https.py target/debug/mira-reference-app
+git diff --check
+```
+
+The generated app built offline and passed the same proxy fixture as the reference app. The supplied-certificate suite passed all 24 startup-denial cases. The proxy layer uses the existing Axum package with the `original-uri` feature enabled. The dependency lock is unchanged. Live database and public ACME staging were outside this verification.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -170,3 +191,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-03 minimal app scaffold | [Offline build, input checks, and HTTP smoke](#m2-minimal-app-scaffold) | Generated project built and served liveness |
 | 2026-12-05 | M2-04 supplied-certificate HTTPS | [Startup denials, TLS transport, and independent review](#m2-supplied-certificate-https) | Scaffold and default reference app passed. ACME and proxy work remain open |
 | 2026-12-05 | M2-04 ACME HTTP-01 | [Pebble issuance, renewal, outage, expiry, and recovery](#m2-acme-http-01) | Local lifecycle verified. Public staging and production enablement remain open |
+| 2026-12-05 | M2-04 reverse-proxy HTTPS | [Proxy TLS, origin redirects, and header denials](#m2-reverse-proxy-https) | Local proxy verified. Public ACME staging remains open |

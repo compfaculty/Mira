@@ -26,7 +26,7 @@ async fn main() -> io::Result<()> {
 
     let server = mira::Server::from_env()?;
     #[cfg(feature = "surrealdb")]
-    if server.is_https() {
+    if !server.is_loopback() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the SurrealDB reference profile requires loopback HTTP",

@@ -9,7 +9,7 @@ publish.workspace = true
 acme = ["dep:futures-util", "dep:http-body-util", "dep:hyper-rustls", "dep:instant-acme", "dep:serde", "dep:serde_json", "dep:x509-parser", "hyper-util/client-legacy", "tokio/sync"]
 
 [dependencies]
-axum.workspace = true
+axum = { workspace = true, features = ["original-uri"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["std"], optional = true }
 http-body-util = { version = "=0.1.5", optional = true }
 hyper = { version = "=1.13.0", default-features = false, features = ["http1", "server"] }

@@ -1,5 +1,6 @@
 #[cfg(all(feature = "acme", unix))]
 mod acme;
+mod proxy;
 mod tls;
 
 use std::{
@@ -39,6 +40,11 @@ const ACME_SETTINGS: &[&str] = &[
     "MIRA_ACME_HTTP_BIND",
     "MIRA_ACME_ACCEPT_TOS",
 ];
+const PROXY_SETTINGS: &[&str] = &[
+    "MIRA_PROXY_BIND",
+    "MIRA_PUBLIC_ORIGIN",
+    "MIRA_TRUSTED_PROXIES",
+];
 const MAX_CONNECTIONS: usize = 256;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -53,12 +59,13 @@ pub struct Server {
 enum Transport {
     Loopback,
     Supplied(TlsAcceptor),
+    Proxy(proxy::Config),
     #[cfg(all(feature = "acme", unix))]
     Acme(Box<acme::Config>),
 }
 
 impl Server {
-    /// Loads the loopback HTTP or direct HTTPS configuration before opening a listener.
+    /// Loads the listener configuration before opening a socket.
     ///
     /// Set `MIRA_HTTP_MODE=https` and provide a PEM chain, a PEM key, and a DNS name or
     /// IP in `MIRA_TLS_CERT`, `MIRA_TLS_KEY`, and `MIRA_TLS_SERVER_NAME`.
@@ -69,18 +76,37 @@ impl Server {
     /// On Unix, the `acme` feature enables `MIRA_HTTP_MODE=acme` for Let's Encrypt
     /// staging with `MIRA_TLS_SERVER_NAME`, `MIRA_TLS_CA`, `MIRA_ACME_STATE_DIR`,
     /// and `MIRA_ACME_ACCEPT_TOS=1`.
+    ///
+    /// For TLS termination at a reverse proxy, set `MIRA_HTTP_MODE=proxy`,
+    /// `MIRA_PUBLIC_ORIGIN`, and `MIRA_TRUSTED_PROXIES`. The backend binds to
+    /// `127.0.0.1:3000` unless overridden by `MIRA_PROXY_BIND`.
     pub fn from_env() -> io::Result<Self> {
         let mode = env::var_os("MIRA_HTTP_MODE");
-        match mode.as_deref().and_then(|value| value.to_str()) {
+        let mode_str = mode.as_deref().and_then(|value| value.to_str());
+        if mode_str != Some("proxy") && has_settings(PROXY_SETTINGS) {
+            return Err(invalid("proxy settings require MIRA_HTTP_MODE=proxy"));
+        }
+        match mode_str {
             None if mode.is_none() => Self::loopback(),
             Some("loopback") => Self::loopback(),
             Some("https") => {
-                if ACME_SETTINGS.iter().any(|name| env::var_os(name).is_some()) {
+                if has_settings(ACME_SETTINGS) {
                     return Err(invalid("ACME settings require MIRA_HTTP_MODE=acme"));
                 }
                 Ok(Self {
                     address: bind_address("MIRA_HTTPS_BIND", (Ipv4Addr::LOCALHOST, 3443).into())?,
                     transport: Transport::Supplied(tls::from_env()?),
+                })
+            }
+            Some("proxy") => {
+                if has_settings(HTTPS_SETTINGS) || has_settings(ACME_SETTINGS) {
+                    return Err(invalid(
+                        "proxy mode requires TLS termination at the reverse proxy",
+                    ));
+                }
+                Ok(Self {
+                    address: bind_address("MIRA_PROXY_BIND", (Ipv4Addr::LOCALHOST, 3000).into())?,
+                    transport: Transport::Proxy(proxy::Config::from_env()?),
                 })
             }
             #[cfg(all(feature = "acme", unix))]
@@ -90,18 +116,17 @@ impl Server {
             }),
             #[cfg(not(all(feature = "acme", unix)))]
             Some("acme") => Err(invalid("ACME requires the acme feature on Unix")),
-            _ => Err(invalid("MIRA_HTTP_MODE must be loopback, https, or acme")),
+            _ => Err(invalid(
+                "MIRA_HTTP_MODE must be loopback, https, acme, or proxy",
+            )),
         }
     }
 
     fn loopback() -> io::Result<Self> {
-        if ACME_SETTINGS.iter().any(|name| env::var_os(name).is_some()) {
+        if has_settings(ACME_SETTINGS) {
             return Err(invalid("ACME settings require MIRA_HTTP_MODE=acme"));
         }
-        if HTTPS_SETTINGS
-            .iter()
-            .any(|name| env::var_os(name).is_some())
-        {
+        if has_settings(HTTPS_SETTINGS) {
             return Err(invalid("HTTPS settings require MIRA_HTTP_MODE=https"));
         }
         Ok(Self {
@@ -112,7 +137,12 @@ impl Server {
 
     /// Returns whether this server uses direct TLS.
     pub fn is_https(&self) -> bool {
-        !matches!(self.transport, Transport::Loopback)
+        !matches!(self.transport, Transport::Loopback | Transport::Proxy(_))
+    }
+
+    /// Returns whether this server uses loopback development HTTP.
+    pub fn is_loopback(&self) -> bool {
+        matches!(self.transport, Transport::Loopback)
     }
 
     /// Opens the configured listener and serves the router.
@@ -120,6 +150,7 @@ impl Server {
         let listener = TcpListener::bind(self.address).await?;
         match self.transport {
             Transport::Loopback => axum::serve(listener, app).await,
+            Transport::Proxy(config) => config.serve(listener, app).await,
             Transport::Supplied(tls) => {
                 serve_https(listener, || Some((tls.clone(), None)), app).await
             }
@@ -127,6 +158,10 @@ impl Server {
             Transport::Acme(config) => config.serve(listener, app).await,
         }
     }
+}
+
+fn has_settings(settings: &[&str]) -> bool {
+    settings.iter().any(|name| env::var_os(name).is_some())
 }
 
 async fn serve_https(

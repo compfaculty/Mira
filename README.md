@@ -86,6 +86,21 @@ Replace `app.example.org` with your DNS name. For a generated app, run `cargo ru
 
 This mode targets staging. Public staging validation with an operator-owned hostname is required before enabling production issuance.
 
+### Serve behind a reverse proxy
+
+Terminate TLS at the reverse proxy and forward HTTP to Mira's private backend. Set `MIRA_PUBLIC_ORIGIN` to the public HTTPS origin, including a non-default port if used. List the proxy's exact TCP source IP addresses in `MIRA_TRUSTED_PROXIES`, separated by commas. The backend defaults to `127.0.0.1:3000`.
+
+```sh
+MIRA_HTTP_MODE=proxy \
+MIRA_PUBLIC_ORIGIN=https://app.example.org \
+MIRA_TRUSTED_PROXIES=127.0.0.1 \
+cargo run --locked -p mira-reference-app
+```
+
+For a generated app, use `cargo run --locked`. If the proxy runs on another host, set `MIRA_PROXY_BIND` to the private backend address and restrict ingress to the listed proxies. With a loopback proxy, every process that can connect from the listed loopback address shares that trust boundary.
+
+Configure the proxy to overwrite `X-Forwarded-Proto` with `https` or `http` from its client connection and `X-Forwarded-Host` with the public authority. Send one value for each header. Mira admits requests from a listed peer with HTTPS metadata matching the configured origin and strips forwarding headers before routing. Other requests with a path receive a 308 to the configured HTTPS origin with their path and query preserved. The SurrealDB example still requires loopback development HTTP.
+
 ### SurrealDB reference profile
 
 On Linux ARM64, set `MIRA_SURREAL_BIN` to the retained executable from ADR 0004. Verify its SHA-256 before starting it. Supply `SURREAL_USER` and `SURREAL_PASS` through your local secret manager for the operator account.
