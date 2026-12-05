@@ -6,7 +6,10 @@ use surrealdb::{
 };
 use tokio::time::timeout;
 
-use crate::database::{DATABASE, connect, required_env};
+use crate::{
+    DATABASE,
+    database::{connect, required_env},
+};
 
 const MIGRATIONS: &[(&str, &str)] = &[
     (

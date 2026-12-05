@@ -11,6 +11,32 @@ use std::{
 
 const USAGE: &str = "Usage: mira new <name> --mira-path <path-to-crates/mira>";
 
+macro_rules! profile_file {
+    ($path:literal) => {
+        (
+            $path,
+            include_str!(concat!("../../../examples/reference-app/", $path)),
+        )
+    };
+}
+
+const PROFILE_FILES: &[(&str, &str)] = &[
+    profile_file!("src/admin.rs"),
+    profile_file!("src/database.rs"),
+    profile_file!("src/items.rs"),
+    profile_file!("src/migrations.rs"),
+    profile_file!("src/sessions.rs"),
+    profile_file!("src/totp.rs"),
+    profile_file!("migrations/0001_readiness.surql"),
+    profile_file!("migrations/0002_items.surql"),
+    profile_file!("migrations/0003_sessions.surql"),
+    profile_file!("migrations/0004_totp_enrollment.surql"),
+    profile_file!("migrations/0005_totp_sign_in.surql"),
+    profile_file!("migrations/0006_recovery_codes.surql"),
+    profile_file!("migrations/0007_factor_reset.surql"),
+    profile_file!("migrations/0008_admin_policy.surql"),
+];
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -65,7 +91,7 @@ fn scaffold(destination: &Path, name: &str, mira_path: &Path) -> io::Result<()> 
     let manifest = include_str!("../templates/Cargo.toml.in")
         .replacen("@NAME@", name, 1)
         .replacen("@MIRA_PATH@", &toml_string(mira_path), 1);
-    let readme = include_str!("../templates/README.md.in").replacen("@NAME@", name, 1);
+    let readme = include_str!("../templates/README.md.in").replace("@NAME@", name);
     let files = [
         ("Cargo.toml", manifest.as_str()),
         ("src/main.rs", include_str!("../templates/main.rs")),
@@ -80,9 +106,11 @@ fn scaffold(destination: &Path, name: &str, mira_path: &Path) -> io::Result<()> 
 
     // Reserve the destination in one operation, including when two invocations race.
     fs::create_dir(destination).map_err(|error| path_error(destination, error))?;
-    let source = destination.join("src");
-    fs::create_dir(&source).map_err(|error| path_error(&source, error))?;
-    for (relative, contents) in files {
+    for directory in ["src", "migrations"] {
+        let path = destination.join(directory);
+        fs::create_dir(&path).map_err(|error| path_error(&path, error))?;
+    }
+    for (relative, contents) in files.into_iter().chain(PROFILE_FILES.iter().copied()) {
         let path = destination.join(relative);
         OpenOptions::new()
             .write(true)

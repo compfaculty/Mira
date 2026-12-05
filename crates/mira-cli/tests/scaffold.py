@@ -67,6 +67,16 @@ def main(cli):
         manifest = tomllib.loads(manifest_path.read_text())
         assert manifest["package"]["name"] == name
         assert Path(manifest["dependencies"]["mira"]["path"]) == ROOT / "crates/mira"
+        assert "totp" in manifest["features"]
+        reference = ROOT / "examples/reference-app"
+        for relative in ("src/admin.rs", "src/sessions.rs", "src/totp.rs", "src/migrations.rs"):
+            assert (project / relative).read_bytes() == (reference / relative).read_bytes()
+        migrations = sorted((reference / "migrations").glob("*.surql"))
+        assert sorted(path.name for path in (project / "migrations").glob("*.surql")) == [
+            path.name for path in migrations
+        ]
+        for migration in migrations:
+            assert (project / "migrations" / migration.name).read_bytes() == migration.read_bytes()
         with manifest_path.open("a") as file:
             file.write("\n# User edit\n")
         assert generate(cli, parent, name).returncode != 0

@@ -9,8 +9,22 @@ publish = false
 
 [features]
 acme = ["mira/acme"]
+surrealdb = ["axum/json", "dep:hex", "dep:rand", "dep:serde", "dep:sha2", "dep:surrealdb", "tokio/time"]
+totp = ["surrealdb", "dep:aws-lc-rs", "dep:qrcode", "dep:totp-rs", "dep:zeroize"]
 
 [dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
+aws-lc-rs = { version = "=1.19.0", default-features = false, optional = true }
+hex = { version = "=0.4.3", optional = true }
 mira = { path = @MIRA_PATH@ }
-tokio = { version = "=1.54.1", default-features = false, features = ["macros", "rt"] }
+qrcode = { version = "=0.14.1", default-features = false, features = ["svg"], optional = true }
+rand = { version = "=0.10.4", optional = true }
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"], optional = true }
+tokio = { version = "=1.54.1", default-features = false, features = ["macros", "net", "rt"] }
+totp-rs = { version = "=6.0.0", default-features = false, features = ["otpauth", "zeroize"], optional = true }
+zeroize = { version = "=1.9.2", optional = true }
+
+[dev-dependencies]
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }

@@ -15,11 +15,33 @@ use surrealdb::{
 };
 use tokio::time::timeout;
 
-pub(super) const DATABASE: &str = "mira_reference";
+use crate::DATABASE;
+
 pub(super) type HttpError = (StatusCode, &'static str);
 pub(super) const UNAVAILABLE: HttpError = (StatusCode::SERVICE_UNAVAILABLE, "database unavailable");
 
-pub(super) async fn router() -> io::Result<Router> {
+pub(super) async fn run() -> io::Result<()> {
+    if let Some(command) = env::args_os().nth(1) {
+        if command == "migrate" && env::args_os().len() == 2 {
+            return crate::migrations::run().await;
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unknown command",
+        ));
+    }
+
+    let server = mira::Server::from_env()?;
+    if !server.is_loopback() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the SurrealDB profile requires loopback HTTP",
+        ));
+    }
+    server.serve(mira::router().merge(router().await?)).await
+}
+
+async fn router() -> io::Result<Router> {
     #[cfg(feature = "totp")]
     let enrollment_key = crate::totp::EnrollmentKey::from_env()?;
     let password = required_env("MIRA_REFERENCE_DB_PASSWORD")?;

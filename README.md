@@ -46,6 +46,8 @@ The generated app serves the same `/healthz` endpoint on port 3000. Stop the ref
 
 `mira new` creates a new directory in the current working directory and refuses existing destinations. Use a name of up to 64 lowercase ASCII letters, digits, or hyphens, beginning with a letter. Cargo reserves `build`, `deps`, `examples`, and `incremental`. A filesystem error after directory creation can leave a partial scaffold. Inspect that directory before retrying.
 
+The generated README also includes first-admin setup for the optional `totp` profile. It uses the same login, enrollment, recovery, reset, and admin guard as the [loopback reference app](#verify-administrator-access). The profile uses a dedicated SurrealDB namespace and database named after the generated package.
+
 ### Serve HTTPS with your certificates
 
 Use direct HTTPS in the generated app or the default reference app. Supply a PEM chain with the server certificate first and any intermediates after it, and one unencrypted PEM private key readable only by the service account. Use the DNS name or IP address that clients will request and that appears in the certificate's subject alternative names.
@@ -205,7 +207,7 @@ UPDATE ONLY $user_id SET is_admin = true;
 
 The account can sign in with its password to enroll an authenticator. Admin access starts after a completed second-factor sign-in using TOTP or a recovery code from the active enrollment. The check returns 204 for an authorized session and 401 for missing, password-only, pending, revoked, or non-admin sessions. Set `is_admin = false` to revoke access on subsequent requests. The reference app provisions no administrator automatically.
 
-For the disposable admin regression, use fresh synthetic `alice` and `bob` users with `is_admin = true` only for `alice`. Set the fixture passwords as in the session test.
+Run the disposable admin regression against the reference app or a generated app with `totp` enabled. Use fresh synthetic `alice` and `bob` users with `is_admin = true` only for `alice`. Set the fixture passwords as in the session test.
 
 ```sh
 python3 -B examples/reference-app/tests/admin_http.py

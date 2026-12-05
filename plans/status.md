@@ -19,6 +19,7 @@ Last updated: 2026-12-05.
 - M2-05 issues single-use recovery codes at authenticator enrollment and accepts them during pending sign-in. [Verification](#m2-recovery-codes)
 - M2-05 resets the authenticator factor after fresh password and second-factor verification. [Verification](#m2-factor-reset)
 - M2-05 requires current admin membership and completed second-factor sign-in on the loopback admin route. [Verification](#m2-admin-policy)
+- M2-05 includes the same default admin guard and first-admin enrollment flow in the CLI scaffold's loopback TOTP profile. [Verification](#m2-scaffold-authentication)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -285,6 +286,35 @@ git diff --check
 
 Dependency manifests and the lockfile are unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice. Scaffold integration and model-driven administration remain open.
 
+## M2 scaffold authentication
+
+`mira new` embeds the reference authentication and admin route sources and their versioned migrations in each generated app. The default build retains the minimal liveness profile. The generated `totp` build uses the package name for its namespace and database, and the generated README documents operator provisioning without default administrator credentials. All mounted admin requests require a current grant and a completed session bound to the active TOTP enrollment. [Scaffold setup](../README.md#scaffold-a-minimal-app)
+
+The scaffold regression failed against the preceding CLI and passed with the new CLI. It checked the generated feature, authentication sources and migrations, then built the minimal app offline and verified loopback liveness. A separate fresh scaffold built and passed five Rust tests with `totp`. Its migration command applied all eight migrations to the package-named database and skipped them on rerun. The reference namespace remained untouched. The generated TOTP profile rejected non-loopback startup.
+
+The admin HTTP suite ran against that generated binary and the digest-verified SurrealDB 4.0.1 server in a network-disabled Linux ARM64 container. The operator-provisioned first admin could enroll. Both GET and HEAD on `/admin` denied the password-only cookie, the enrollment cookie after confirmation, and the pending login cookie. A completed TOTP or recovery sign-in granted access. Reset revoked it, and a second-factor-authenticated non-admin remained denied. The generated app also passed the HTTP enrollment, replay, recovery, and reset regression.
+
+Independent review confirmed source and migration reuse, no administrator role changes through the runtime identity, and the feature boundary. The verification lockfile matched the workspace registry versions and checksums. Standalone lockfile resolution can select different transitive versions in other caches. The generated README calls for review of that resolution. Authentication over HTTPS and model-driven admin are outside this loopback slice.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo test --locked --offline -j 2 -p mira-reference-app --features surrealdb
+cargo build --locked --offline -p mira-cli
+python3 -B crates/mira-cli/tests/scaffold.py /out/debug/mira
+cargo +1.100.0 generate-lockfile --offline
+cargo +1.100.0 test --locked --offline --features totp -j 2
+cargo +1.100.0 build --locked --offline --features totp -j 2
+python3 -B examples/reference-app/tests/admin_http.py
+python3 -B examples/reference-app/tests/totp_http.py
+git diff --check
+```
+
+The three standalone Cargo commands ran in the generated project. The workspace lockfile is unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -320,3 +350,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 recovery codes | [One-time issuance, concurrent redemption, restart replay, and upgrade](#m2-recovery-codes) | Loopback recovery verified. Factor reset, admin policy, and scaffold integration remain open |
 | 2026-12-05 | M2-05 factor reset | [Both proof methods, session revocation, and replacement-factor denial](#m2-factor-reset) | Loopback reset verified. Admin policy and scaffold integration remain open |
 | 2026-12-05 | M2-05 admin policy | [Password-only and pending denial, completed admin access, revocation, and upgrade](#m2-admin-policy) | Default loopback admin guard verified. Scaffold integration remains open |
+| 2026-12-05 | M2-05 scaffold authentication | [First-admin enrollment and completed-sign-in enforcement](#m2-scaffold-authentication) | Loopback scaffold integration verified |

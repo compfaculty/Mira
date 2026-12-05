@@ -30,3 +30,35 @@ On Unix, use `cargo run --locked --features acme` for Let's Encrypt staging HTTP
 Set `MIRA_HTTP_MODE=proxy`, `MIRA_PUBLIC_ORIGIN` to the public HTTPS origin, and `MIRA_TRUSTED_PROXIES` to a comma-separated list of the proxies' exact TCP source IPs. The HTTP backend defaults to `127.0.0.1:3000`. Use `MIRA_PROXY_BIND` for a private backend address, and restrict ingress to the listed proxies.
 
 Configure the proxy to replace client values for `X-Forwarded-Proto` and `X-Forwarded-Host` with a single scheme from its client connection and the public authority. Mira uses the configured public origin for redirects.
+
+## Local admin with TOTP
+
+The `totp` feature adds account enrollment, sign-in, recovery, and the guarded `/admin` route. This profile serves HTTP only on `127.0.0.1:3000` and assumes trusted local services. Use a dedicated SurrealDB namespace and database, both named `@NAME@`, on `127.0.0.1:8000`. Use distinct names and database-scoped credentials for separate applications.
+
+Create a database migration user with the `OWNER` role. Supply its credentials as `MIRA_REFERENCE_MIGRATION_USER` and `MIRA_REFERENCE_MIGRATION_PASSWORD` for the migration command.
+
+```sh
+cargo run --locked --features totp -- migrate
+```
+
+After migrating, use the administrative database client to provision the runtime identity and the first administrator. Bind a different password for each statement, and supply a lowercase username of at most 64 ASCII letters, digits, underscores, or hyphens.
+
+```surql
+CREATE ONLY mira_service:reference SET password_hash = crypto::argon2::generate($password);
+CREATE ONLY mira_user SET username = $username, password_hash = crypto::argon2::generate($password), is_admin = true;
+```
+
+For the app process, set `MIRA_REFERENCE_DB_PASSWORD` to the runtime identity's password and `MIRA_REFERENCE_TOTP_KEY` to a dedicated random 32-byte key encoded as 64 hexadecimal characters. Store that key separately and retain it across restarts.
+
+```sh
+cargo run --locked --features totp
+```
+
+Send JSON with `Content-Type: application/json` and `Origin: http://127.0.0.1:3000` on POST requests. Keep the latest session cookie from the app.
+
+1. Send `username` and `password` to `POST /login`. The first administrator can use this password-only cookie to enroll. `GET /admin` returns 401.
+2. Send `password` to `POST /totp/enroll`, then scan the returned QR or enter the setup key. Send the returned `enrollment_id` and six-digit `code` to `POST /totp/enroll/confirm`. Save the single-use recovery codes from the confirmation response. Confirmation revokes the password-only cookie.
+3. Sign in again with the password. The 202 response sets a pending cookie that still receives 401 on `GET /admin`.
+4. Send a newer authenticator `code` to `POST /login/totp`, or one unused recovery `code` to `POST /login/recovery`. The 204 response rotates the cookie. `GET /admin` returns 204 with the completed cookie while enrollment and admin membership remain active.
+
+The standalone Cargo lockfile resolves using the registry metadata available to the generated project. Review and commit the resolution before relying on it.

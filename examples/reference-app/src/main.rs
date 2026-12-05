@@ -15,30 +15,17 @@ mod sessions;
 #[cfg(feature = "totp")]
 mod totp;
 
+#[cfg(feature = "surrealdb")]
+const DATABASE: &str = "mira_reference";
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     #[cfg(feature = "surrealdb")]
-    if let Some(command) = std::env::args_os().nth(1) {
-        if command == "migrate" && std::env::args_os().len() == 2 {
-            return migrations::run().await;
-        }
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "unknown command",
-        ));
+    {
+        database::run().await
     }
-
-    let server = mira::Server::from_env()?;
-    #[cfg(feature = "surrealdb")]
-    if !server.is_loopback() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the SurrealDB reference profile requires loopback HTTP",
-        ));
+    #[cfg(not(feature = "surrealdb"))]
+    {
+        mira::Server::from_env()?.serve(mira::router()).await
     }
-    let app = mira::router();
-    #[cfg(feature = "surrealdb")]
-    let app = app.merge(database::router().await?);
-
-    server.serve(app).await
 }
