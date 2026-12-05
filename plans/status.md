@@ -18,6 +18,7 @@ Last updated: 2026-12-05.
 - M2-05 requires an authenticator code at sign-in for enrolled users in the loopback reference app. [Verification](#m2-authenticator-sign-in)
 - M2-05 issues single-use recovery codes at authenticator enrollment and accepts them during pending sign-in. [Verification](#m2-recovery-codes)
 - M2-05 resets the authenticator factor after fresh password and second-factor verification. [Verification](#m2-factor-reset)
+- M2-05 requires current admin membership and completed second-factor sign-in on the loopback admin route. [Verification](#m2-admin-policy)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -258,6 +259,32 @@ git diff --check
 
 Dependency manifests and the lockfile are unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice. Admin policy, scaffold integration, and account-level throttling remain open.
 
+## M2 admin policy
+
+Migration 0008 adds an optional administrator flag to user records. Operators assign it through the administrative database client. The runtime identity has read-only access to user records. The TOTP profile mounts a read-only `/admin` check behind a shared session guard. It requires a live, completed session bound to the active enrollment and current admin membership. A password-only session can enroll an authenticator through the normal flow. [Administrator access](../README.md#verify-administrator-access)
+
+The new HTTP regression failed against the preceding build and passed on fresh and 0007-upgraded databases with the digest-verified SurrealDB 4.0.1 server in network-disabled Linux ARM64 containers. GET and HEAD denied passwords alone, pending cookies, completed non-admin sessions, and cookies revoked by factor reset. Completed admin sign-ins by TOTP and recovery code were accepted. The upgrade preserved a legacy password-only session's application access and denied its admin access after a membership grant. Removing membership took effect on the next admin request. The SurrealDB-only build did not mount the admin check.
+
+Independent review verified the guard's SQL using the runtime identity. The fixture confirmed that the runtime identity could neither grant nor revoke membership and that expired sessions and sessions bound to an inactive or replaced enrollment were denied.
+The existing HTTP enrollment, recovery, replay, and reset regression also passed with the updated session lookup.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo test --locked --offline -j 2 -p mira-reference-app --features surrealdb
+cargo +1.100.0 build --locked --offline -j 2 -p mira-reference-app --features totp
+cargo +1.100.0 build --locked --offline -j 2 -p mira-reference-app --features surrealdb
+python3 -B examples/reference-app/tests/session_http.py
+python3 -B examples/reference-app/tests/admin_http.py
+python3 -B examples/reference-app/tests/totp_http.py
+git diff --check
+```
+
+Dependency manifests and the lockfile are unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice. Scaffold integration and model-driven administration remain open.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -292,3 +319,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 authenticator sign-in | [Pending-session denial, concurrent verification, restart replay, and upgrade](#m2-authenticator-sign-in) | Loopback enforcement verified. Recovery, admin policy, and scaffold integration remain open |
 | 2026-12-05 | M2-05 recovery codes | [One-time issuance, concurrent redemption, restart replay, and upgrade](#m2-recovery-codes) | Loopback recovery verified. Factor reset, admin policy, and scaffold integration remain open |
 | 2026-12-05 | M2-05 factor reset | [Both proof methods, session revocation, and replacement-factor denial](#m2-factor-reset) | Loopback reset verified. Admin policy and scaffold integration remain open |
+| 2026-12-05 | M2-05 admin policy | [Password-only and pending denial, completed admin access, revocation, and upgrade](#m2-admin-policy) | Default loopback admin guard verified. Scaffold integration remains open |

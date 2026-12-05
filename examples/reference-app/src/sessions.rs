@@ -75,23 +75,40 @@ impl FromRequestParts<Arc<Surreal<Client>>> for Principal {
         db: &Arc<Surreal<Client>>,
     ) -> Result<Self, Self::Rejection> {
         let token_hash = cookie_digest(&parts.headers)?.ok_or(UNAUTHORIZED)?;
-        owner_for_token(db, token_hash).await.map(Self)
+        owner_for_token(db, token_hash, SessionAccess::Application)
+            .await
+            .map(Self)
     }
+}
+
+pub(super) enum SessionAccess {
+    Application,
+    #[cfg(feature = "totp")]
+    Admin,
 }
 
 pub(super) async fn owner_for_token(
     db: &Surreal<Client>,
     token_hash: String,
+    access: SessionAccess,
 ) -> Result<RecordId, HttpError> {
+    let require_admin = match access {
+        SessionAccess::Application => false,
+        #[cfg(feature = "totp")]
+        SessionAccess::Admin => true,
+    };
     let mut response = database::request(
         db.query(
             "SELECT VALUE owner FROM mira_session WHERE token_hash = $token_hash
              AND expires_at > time::now() AND owner.id != NONE AND pending_attempts = NONE
              AND totp_enrollment_id = (SELECT VALUE enrollment_id
                  FROM ONLY type::record('mira_totp', record::id($parent.owner))
-                 WHERE verified_at != NONE) LIMIT 1",
+                 WHERE verified_at != NONE)
+             AND (!$require_admin OR (owner.is_admin = true AND totp_enrollment_id != NONE))
+             LIMIT 1",
         )
-        .bind(("token_hash", token_hash)),
+        .bind(("token_hash", token_hash))
+        .bind(("require_admin", require_admin)),
     )
     .await?
     .check()

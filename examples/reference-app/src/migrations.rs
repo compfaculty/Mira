@@ -34,6 +34,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0007_factor_reset",
         include_str!("../migrations/0007_factor_reset.surql"),
     ),
+    (
+        "0008_admin_policy",
+        include_str!("../migrations/0008_admin_policy.surql"),
+    ),
 ];
 
 pub(super) async fn run() -> io::Result<()> {

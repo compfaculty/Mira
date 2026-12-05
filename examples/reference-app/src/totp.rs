@@ -15,7 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     database::{self, HttpError, UNAVAILABLE},
-    sessions::{self, LoginState, SessionResponse, UNAUTHORIZED},
+    sessions::{self, LoginState, SessionAccess, SessionResponse, UNAUTHORIZED},
 };
 
 const NO_ENROLLMENT: HttpError = (
@@ -180,7 +180,9 @@ struct Enrollment {
 impl Enrollment {
     async fn authenticate(state: &LoginState, headers: &HeaderMap) -> Result<Self, HttpError> {
         let token_hash = sessions::cookie_digest(headers)?.ok_or(UNAUTHORIZED)?;
-        let owner = sessions::owner_for_token(&state.db, token_hash.clone()).await?;
+        let owner =
+            sessions::owner_for_token(&state.db, token_hash.clone(), SessionAccess::Application)
+                .await?;
         let factor = RecordId::new("mira_totp", owner.key.clone());
         let session = RecordId::new("mira_session", owner.key.clone());
         Ok(Self {

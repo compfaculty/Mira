@@ -2,6 +2,8 @@
 
 use std::io;
 
+#[cfg(feature = "totp")]
+mod admin;
 #[cfg(feature = "surrealdb")]
 mod database;
 #[cfg(feature = "surrealdb")]

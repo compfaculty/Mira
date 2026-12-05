@@ -33,13 +33,14 @@ pub(super) async fn router() -> io::Result<Router> {
 
     // Cloning the SDK handle creates a new database session.
     let db = Arc::new(db);
-    Ok(readiness_router(db.clone())
-        .merge(crate::items::router(db.clone()))
-        .merge(crate::sessions::router(
-            db,
-            #[cfg(feature = "totp")]
-            enrollment_key,
-        )))
+    let app = readiness_router(db.clone()).merge(crate::items::router(db.clone()));
+    #[cfg(feature = "totp")]
+    let app = app.merge(crate::admin::router(db.clone()));
+    Ok(app.merge(crate::sessions::router(
+        db,
+        #[cfg(feature = "totp")]
+        enrollment_key,
+    )))
 }
 
 pub(super) async fn request<T>(

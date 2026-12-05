@@ -161,7 +161,7 @@ python3 -B examples/reference-app/tests/session_http.py
 
 ### Enroll an authenticator app
 
-Apply the reference database migrations through 0007, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
+Apply the reference database migrations through 0008, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
 
 ```sh
 cargo run --locked -p mira-reference-app --features totp
@@ -193,6 +193,22 @@ Run the enrollment, sign-in, recovery, and reset regression with fresh synthetic
 
 ```sh
 python3 -B examples/reference-app/tests/totp_http.py
+```
+
+### Verify administrator access
+
+The loopback `totp` profile exposes `GET /admin` as a read-only access check. An operator grants membership through the administrative database client. Bind `$user_id` to the intended user's `mira_user` record ID.
+
+```surql
+UPDATE ONLY $user_id SET is_admin = true;
+```
+
+The account can sign in with its password to enroll an authenticator. Admin access starts after a completed second-factor sign-in using TOTP or a recovery code from the active enrollment. The check returns 204 for an authorized session and 401 for missing, password-only, pending, revoked, or non-admin sessions. Set `is_admin = false` to revoke access on subsequent requests. The reference app provisions no administrator automatically.
+
+For the disposable admin regression, use fresh synthetic `alice` and `bob` users with `is_admin = true` only for `alice`. Set the fixture passwords as in the session test.
+
+```sh
+python3 -B examples/reference-app/tests/admin_http.py
 ```
 
 ## Development
