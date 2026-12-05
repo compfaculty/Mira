@@ -1,4 +1,5 @@
 use std::{
+    io,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -8,7 +9,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRequestParts, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::post,
 };
 use serde::Deserialize;
@@ -17,11 +18,48 @@ use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId};
 
 use crate::database::{self, HttpError, UNAVAILABLE};
 
-const HOST: &str = "127.0.0.1:3000";
-const ORIGIN: &str = "http://127.0.0.1:3000";
-const COOKIE: &str = "mira_reference_session";
 pub(super) const UNAUTHORIZED: HttpError = (StatusCode::UNAUTHORIZED, "authentication required");
 pub(super) type SessionResponse = (StatusCode, [(header::HeaderName, HeaderValue); 1]);
+
+#[derive(Clone)]
+pub(super) struct RequestPolicy {
+    host: HeaderValue,
+    origin: HeaderValue,
+    pub(super) cookies: SessionCookies,
+}
+
+impl RequestPolicy {
+    pub(super) fn loopback() -> Self {
+        Self {
+            host: HeaderValue::from_static("127.0.0.1:3000"),
+            origin: HeaderValue::from_static("http://127.0.0.1:3000"),
+            cookies: SessionCookies::Loopback,
+        }
+    }
+
+    pub(super) fn for_server(server: &mira::Server) -> io::Result<Self> {
+        if server.is_loopback() {
+            return Ok(Self::loopback());
+        }
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the SurrealDB profile requires loopback HTTP or supplied-certificate HTTPS with a fixed port",
+            )
+        };
+        let authority = server.supplied_https_authority().ok_or_else(invalid)?;
+        Ok(Self {
+            host: HeaderValue::from_str(&authority).map_err(|_| invalid())?,
+            origin: HeaderValue::from_str(&format!("https://{authority}"))
+                .map_err(|_| invalid())?,
+            cookies: SessionCookies::Https,
+        })
+    }
+
+    pub(super) fn protect(self, app: Router) -> Router {
+        app.layer(middleware::from_fn_with_state(self, validate_request))
+    }
+}
 
 const ISSUE_SESSION: &str = "
 BEGIN;
@@ -41,6 +79,7 @@ const ISSUE_DECISION: usize = 2;
 #[derive(Clone)]
 pub(super) struct LoginState {
     pub(super) db: Arc<Surreal<Client>>,
+    pub(super) cookies: SessionCookies,
     next_attempt: Arc<Mutex<Instant>>,
     #[cfg(feature = "totp")]
     pub(super) enrollment_key: Arc<crate::totp::EnrollmentKey>,
@@ -74,7 +113,13 @@ impl FromRequestParts<Arc<Surreal<Client>>> for Principal {
         parts: &mut Parts,
         db: &Arc<Surreal<Client>>,
     ) -> Result<Self, Self::Rejection> {
-        let token_hash = cookie_digest(&parts.headers)?.ok_or(UNAUTHORIZED)?;
+        let cookies = parts
+            .extensions
+            .get::<SessionCookies>()
+            .ok_or(UNAVAILABLE)?;
+        let token_hash = cookies
+            .digest_from_headers(&parts.headers)?
+            .ok_or(UNAUTHORIZED)?;
         owner_for_token(db, token_hash, SessionAccess::Application)
             .await
             .map(Self)
@@ -119,6 +164,7 @@ pub(super) async fn owner_for_token(
 
 pub(super) fn router(
     db: Arc<Surreal<Client>>,
+    cookies: SessionCookies,
     #[cfg(feature = "totp")] enrollment_key: crate::totp::EnrollmentKey,
 ) -> Router {
     let app = Router::new()
@@ -132,39 +178,38 @@ pub(super) fn router(
         .route("/totp/enroll", post(crate::totp::start))
         .route("/totp/enroll/confirm", post(crate::totp::confirm));
     app.layer(DefaultBodyLimit::max(4096))
-        .layer(middleware::from_fn(local_request))
         .with_state(LoginState {
             db,
+            cookies,
             next_attempt: Arc::new(Mutex::new(Instant::now())),
             #[cfg(feature = "totp")]
             enrollment_key: Arc::new(enrollment_key),
         })
 }
 
-pub(super) async fn local_request(request: Request, next: Next) -> Result<Response, HttpError> {
+async fn validate_request(
+    State(policy): State<RequestPolicy>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let headers = request.headers();
-    if !headers
-        .get_all(header::HOST)
-        .iter()
-        .map(HeaderValue::as_bytes)
-        .eq([HOST.as_bytes()])
+    let mut response = if request.uri().scheme().is_some()
+        || request.uri().authority().is_some()
+        || !headers.get_all(header::HOST).iter().eq([&policy.host])
     {
-        return Err((StatusCode::BAD_REQUEST, "use 127.0.0.1:3000"));
-    }
-    if !matches!(*request.method(), Method::GET | Method::HEAD)
-        && !headers
-            .get_all(header::ORIGIN)
-            .iter()
-            .map(HeaderValue::as_bytes)
-            .eq([ORIGIN.as_bytes()])
+        (StatusCode::BAD_REQUEST, "invalid request authority").into_response()
+    } else if !matches!(*request.method(), Method::GET | Method::HEAD)
+        && !headers.get_all(header::ORIGIN).iter().eq([&policy.origin])
     {
-        return Err((StatusCode::FORBIDDEN, "same-origin request required"));
-    }
-    let mut response = next.run(request).await;
+        (StatusCode::FORBIDDEN, "same-origin request required").into_response()
+    } else {
+        request.extensions_mut().insert(policy.cookies);
+        next.run(request).await
+    };
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(response)
+    response
 }
 
 async fn login(
@@ -200,7 +245,7 @@ async fn login(
     let owner = ids.into_iter().next().ok_or(UNAUTHORIZED)?;
     let session = RecordId::new("mira_session", owner.key.clone());
     let factor = RecordId::new("mira_totp", owner.key.clone());
-    let (token, token_hash) = new_token();
+    let (token, token_hash) = state.cookies.new_token();
     let mut response = database::request(
         state
             .db
@@ -216,35 +261,17 @@ async fn login(
     .map_err(|_| UNAVAILABLE)?;
 
     match response.take(ISSUE_DECISION).map_err(|_| UNAVAILABLE)? {
-        Some(true) => session_response(StatusCode::ACCEPTED, &token, 300),
-        Some(false) => session_response(StatusCode::NO_CONTENT, &token, 1800),
+        Some(true) => state.cookies.issue(StatusCode::ACCEPTED, &token, 300),
+        Some(false) => state.cookies.issue(StatusCode::NO_CONTENT, &token, 1800),
         None => Err(UNAUTHORIZED),
     }
-}
-
-pub(super) fn new_token() -> (String, String) {
-    let token = hex::encode(rand::random::<[u8; 32]>());
-    let token_hash = digest(&token);
-    (token, token_hash)
-}
-
-pub(super) fn session_response(
-    status: StatusCode,
-    token: &str,
-    max_age: u16,
-) -> Result<SessionResponse, HttpError> {
-    let cookie = HeaderValue::from_str(&format!(
-        "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
-    ))
-    .map_err(|_| UNAVAILABLE)?;
-    Ok((status, [(header::SET_COOKIE, cookie)]))
 }
 
 async fn logout(
     State(state): State<LoginState>,
     headers: HeaderMap,
 ) -> Result<SessionResponse, HttpError> {
-    if let Some(token_hash) = cookie_digest(&headers)? {
+    if let Some(token_hash) = state.cookies.digest_from_headers(&headers)? {
         database::request(
             state
                 .db
@@ -255,42 +282,88 @@ async fn logout(
         .check()
         .map_err(|_| UNAVAILABLE)?;
     }
-    Ok(cleared_session())
+    state.cookies.clear()
 }
 
-pub(super) fn cleared_session() -> SessionResponse {
-    let cookie = HeaderValue::from_static(
-        "mira_reference_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
-    );
-    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)])
+#[derive(Clone, Copy)]
+pub(super) enum SessionCookies {
+    Loopback,
+    Https,
 }
 
-pub(super) fn cookie_digest(headers: &HeaderMap) -> Result<Option<String>, HttpError> {
-    let mut token = None;
-    for value in headers.get_all(header::COOKIE) {
-        for pair in value.to_str().map_err(|_| UNAUTHORIZED)?.split(';') {
-            let Some((key, value)) = pair.trim().split_once('=') else {
-                continue;
-            };
-            if key != COOKIE {
-                continue;
-            }
-            if token.is_some()
-                || value.len() != 64
-                || !value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            {
-                return Err(UNAUTHORIZED);
-            }
-            token = Some(value);
+impl SessionCookies {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Loopback => "mira_reference_session",
+            Self::Https => "__Host-mira_session",
         }
     }
-    Ok(token.map(digest))
-}
 
-fn digest(token: &str) -> String {
-    hex::encode(Sha256::digest(token.as_bytes()))
+    pub(super) fn new_token(self) -> (String, String) {
+        let token = hex::encode(rand::random::<[u8; 32]>());
+        let token_hash = self.digest(&token);
+        (token, token_hash)
+    }
+
+    pub(super) fn issue(
+        self,
+        status: StatusCode,
+        token: &str,
+        max_age: u16,
+    ) -> Result<SessionResponse, HttpError> {
+        let name = self.name();
+        let secure = if matches!(self, Self::Https) {
+            "; Secure"
+        } else {
+            ""
+        };
+        let cookie = HeaderValue::from_str(&format!(
+            "{name}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}"
+        ))
+        .map_err(|_| UNAVAILABLE)?;
+        Ok((status, [(header::SET_COOKIE, cookie)]))
+    }
+
+    pub(super) fn clear(self) -> Result<SessionResponse, HttpError> {
+        self.issue(StatusCode::NO_CONTENT, "", 0)
+    }
+
+    pub(super) fn digest_from_headers(
+        self,
+        headers: &HeaderMap,
+    ) -> Result<Option<String>, HttpError> {
+        let mut token = None;
+        for value in headers.get_all(header::COOKIE) {
+            for pair in value.to_str().map_err(|_| UNAUTHORIZED)?.split(';') {
+                let Some((key, value)) = pair.trim().split_once('=') else {
+                    continue;
+                };
+                if key != self.name() {
+                    continue;
+                }
+                if token.is_some()
+                    || value.len() != 64
+                    || !value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    return Err(UNAUTHORIZED);
+                }
+                token = Some(value);
+            }
+        }
+        Ok(token.map(|token| self.digest(token)))
+    }
+
+    fn digest(self, token: &str) -> String {
+        let mut hash = Sha256::new();
+        if matches!(self, Self::Https) {
+            // Keep tokens issued by the development listener out of HTTPS sessions.
+            hash.update(b"mira-https-session-v1:");
+        }
+        hash.update(token.as_bytes());
+        hex::encode(hash.finalize())
+    }
 }
 
 #[cfg(test)]
@@ -300,20 +373,55 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn renaming_a_cookie_cannot_reuse_its_session_across_transports() {
+        let token = "a".repeat(64);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("{}={token}", SessionCookies::Loopback.name())).unwrap(),
+        );
+        let legacy_digest = SessionCookies::Loopback
+            .digest_from_headers(&headers)
+            .unwrap();
+        assert_eq!(
+            legacy_digest,
+            Some(hex::encode(Sha256::digest(token.as_bytes())))
+        );
+        assert_eq!(
+            SessionCookies::Https.digest_from_headers(&headers),
+            Ok(None)
+        );
+
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("{}={token}", SessionCookies::Https.name())).unwrap(),
+        );
+        let https_digest = SessionCookies::Https.digest_from_headers(&headers).unwrap();
+        assert!(https_digest.is_some());
+        assert_ne!(https_digest, legacy_digest);
+        assert_eq!(
+            SessionCookies::Loopback.digest_from_headers(&headers),
+            Ok(None)
+        );
+    }
+
     #[tokio::test]
     async fn auth_rejects_ambiguous_cookies_and_fails_closed_on_database_error() {
-        let app = crate::items::router(Arc::new(Surreal::init()));
+        let app =
+            RequestPolicy::loopback().protect(crate::items::router(Arc::new(Surreal::init())));
+        let cookie = SessionCookies::Loopback.name();
         let token = "f".repeat(64);
         for (cookie, status) in [
-            (format!("{COOKIE}=invalid"), StatusCode::UNAUTHORIZED),
+            (format!("{cookie}=invalid"), StatusCode::UNAUTHORIZED),
             (
-                format!("{COOKIE}={token}; {COOKIE}={token}"),
+                format!("{cookie}={token}; {cookie}={token}"),
                 StatusCode::UNAUTHORIZED,
             ),
-            (format!("{COOKIE}={token}"), StatusCode::SERVICE_UNAVAILABLE),
+            (format!("{cookie}={token}"), StatusCode::SERVICE_UNAVAILABLE),
         ] {
             let request = Request::get("/items/test")
-                .header(header::HOST, HOST)
+                .header(header::HOST, "127.0.0.1:3000")
                 .header(header::COOKIE, cookie)
                 .body(Body::empty())
                 .unwrap();

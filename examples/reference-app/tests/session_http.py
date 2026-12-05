@@ -2,16 +2,19 @@
 
 import json
 import os
+import ssl
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-ORIGIN = "http://127.0.0.1:3000"
-COOKIE = "mira_reference_session"
+ORIGIN = os.environ.get("MIRA_TEST_AUTH_ORIGIN", "http://127.0.0.1:3000")
+HTTPS = ORIGIN.startswith("https://")
+COOKIE = "__Host-mira_session" if HTTPS else "mira_reference_session"
+TLS = ssl.create_default_context(cafile=os.environ.get("MIRA_TEST_TLS_CA")) if HTTPS else None
 
 
-def request(method, path, *, payload=None, cookie=None, origin=ORIGIN):
-    headers = {}
+def request(method, path, *, payload=None, cookie=None, origin=ORIGIN, headers=None):
+    headers = dict(headers or {})
     if origin is not None:
         headers["Origin"] = origin
     if cookie is not None:
@@ -22,7 +25,7 @@ def request(method, path, *, payload=None, cookie=None, origin=ORIGIN):
         data = json.dumps(payload).encode()
     req = Request(ORIGIN + path, data=data, headers=headers, method=method)
     try:
-        response = urlopen(req, timeout=5)
+        response = urlopen(req, timeout=5, context=TLS)
     except HTTPError as error:
         response = error
     with response:
@@ -31,11 +34,13 @@ def request(method, path, *, payload=None, cookie=None, origin=ORIGIN):
 
 def session_cookie(headers, max_age):
     raw = headers["Set-Cookie"]
-    assert all(
-        flag in raw for flag in ("HttpOnly", "SameSite=Strict", "Path=/", f"Max-Age={max_age}")
+    pair, *flags = raw.split("; ")
+    assert pair.startswith(f"{COOKIE}=")
+    assert set(flags) == {"HttpOnly", "SameSite=Strict", "Path=/", f"Max-Age={max_age}"} | (
+        {"Secure"} if HTTPS else set()
     )
     assert headers["Cache-Control"] == "no-store"
-    return raw.split(";", 1)[0]
+    return pair
 
 
 def login(username, password, *, pending=False):
@@ -92,7 +97,8 @@ def verify():
         path = None
 
         status, headers, _ = request("POST", "/logout", cookie=alice)
-        assert status == 204 and "Max-Age=0" in headers["Set-Cookie"]
+        assert status == 204
+        assert session_cookie(headers, 0) == f"{COOKIE}="
         assert request("GET", "/items/unknown", cookie=alice)[0] == 401
         print("Session and owner-authorization denial paths passed.")
     finally:

@@ -20,6 +20,7 @@ use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
+use rustls::pki_types::ServerName;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
@@ -58,7 +59,7 @@ pub struct Server {
 
 enum Transport {
     Loopback,
-    Supplied(TlsAcceptor),
+    Supplied(TlsAcceptor, ServerName<'static>),
     Proxy(proxy::Config),
     #[cfg(all(feature = "acme", unix))]
     Acme(Box<acme::Config>),
@@ -93,9 +94,11 @@ impl Server {
                 if has_settings(ACME_SETTINGS) {
                     return Err(invalid("ACME settings require MIRA_HTTP_MODE=acme"));
                 }
+                let address = bind_address("MIRA_HTTPS_BIND", (Ipv4Addr::LOCALHOST, 3443).into())?;
+                let (acceptor, name) = tls::from_env()?;
                 Ok(Self {
-                    address: bind_address("MIRA_HTTPS_BIND", (Ipv4Addr::LOCALHOST, 3443).into())?,
-                    transport: Transport::Supplied(tls::from_env()?),
+                    address,
+                    transport: Transport::Supplied(acceptor, name),
                 })
             }
             Some("proxy") => {
@@ -145,13 +148,35 @@ impl Server {
         matches!(self.transport, Transport::Loopback)
     }
 
+    /// Returns the canonical HTTP authority for a supplied-certificate TLS listener.
+    ///
+    /// The host is the verified certificate name. The listener port is included
+    /// unless it is 443. Returns `None` for other modes or a dynamic port.
+    pub fn supplied_https_authority(&self) -> Option<String> {
+        let Transport::Supplied(_, name) = &self.transport else {
+            return None;
+        };
+        let port = self.address.port();
+        if port == 0 {
+            return None;
+        }
+        let mut host = name.to_str().to_ascii_lowercase();
+        if host.contains(':') {
+            host = format!("[{host}]");
+        }
+        if port != 443 {
+            host = format!("{host}:{port}");
+        }
+        Some(host)
+    }
+
     /// Opens the configured listener and serves the router.
     pub async fn serve(self, app: Router) -> io::Result<()> {
         let listener = TcpListener::bind(self.address).await?;
         match self.transport {
             Transport::Loopback => axum::serve(listener, app).await,
             Transport::Proxy(config) => config.serve(listener, app).await,
-            Transport::Supplied(tls) => {
+            Transport::Supplied(tls, _) => {
                 serve_https(listener, || Some((tls.clone(), None)), app).await
             }
             #[cfg(all(feature = "acme", unix))]

@@ -20,6 +20,7 @@ Last updated: 2026-12-05.
 - M2-05 resets the authenticator factor after fresh password and second-factor verification. [Verification](#m2-factor-reset)
 - M2-05 requires current admin membership and completed second-factor sign-in on the loopback admin route. [Verification](#m2-admin-policy)
 - M2-05 includes the same default admin guard and first-admin enrollment flow in the CLI scaffold's loopback TOTP profile. [Verification](#m2-scaffold-authentication)
+- M2-05 serves the generated TOTP admin flow over supplied-certificate HTTPS with Secure, transport-specific cookies. [Verification](#m2-https-authentication)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -315,6 +316,32 @@ git diff --check
 
 The three standalone Cargo commands ran in the generated project. The workspace lockfile is unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice.
 
+## M2 HTTPS authentication
+
+The reference and generated TOTP profiles support supplied-certificate HTTPS on a fixed port. The shared request guard derives Host and Origin from the validated certificate name and listener port. HTTPS cookie issuance, rotation, and clearance use `__Host-mira_session` with `Secure`, `HttpOnly`, and `SameSite=Strict`. The HTTPS and loopback token digests are separate, so sessions require a fresh sign-in when switching transports. [HTTPS admin setup](../README.md#run-the-totp-admin-flow-over-https)
+
+The previous generated binary refused a valid TLS startup configuration. The updated generated app passed with a synthetic certificate chain and the digest-verified SurrealDB 4.0.1 server in a network-disabled Linux ARM64 container. GET and HEAD on `/admin` returned 401 with password-only and pending cookies. Completed TOTP and recovery sessions returned 204. Non-admin and reset sessions were denied. The suite verified Secure cookie flags on login, challenge completion, recovery, logout, and reset. A plaintext request to the TLS port was rejected. An incorrect Host and a wrong-scheme Origin were rejected despite matching forwarding headers. Relabeling a live token for the other transport was denied in both directions.
+
+Loopback session checks, the generated app's HTTPS TOTP and recovery regression, and the existing 24 supplied-certificate startup denials passed. Independent review covered listener authority, middleware placement, cookie flags, token isolation, and the unchanged admin policy. The workspace lockfile and dependency manifests are unchanged. This slice verifies direct TLS. Authentication with ACME or reverse-proxy TLS remains open.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo test --locked --offline -j 2 -p mira-reference-app --features surrealdb
+cargo test --locked --offline --features totp -j 2
+cargo build --locked --offline --features totp -j 2
+python3 -B crates/mira/tests/https.py /out/debug/scaffold-auth
+python3 -B examples/reference-app/tests/session_http.py
+python3 -B examples/reference-app/tests/admin_http.py
+python3 -B examples/reference-app/tests/totp_http.py
+git diff --check
+```
+
+The standalone Cargo commands ran in the generated project. The HTTP session suite used loopback, and the admin and TOTP suites used the valid TLS listener and trusted synthetic CA. The combined Rust suite left its existing Pebble fixture ignored. Broad supply-chain audits were outside this change.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -351,3 +378,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 factor reset | [Both proof methods, session revocation, and replacement-factor denial](#m2-factor-reset) | Loopback reset verified. Admin policy and scaffold integration remain open |
 | 2026-12-05 | M2-05 admin policy | [Password-only and pending denial, completed admin access, revocation, and upgrade](#m2-admin-policy) | Default loopback admin guard verified. Scaffold integration remains open |
 | 2026-12-05 | M2-05 scaffold authentication | [First-admin enrollment and completed-sign-in enforcement](#m2-scaffold-authentication) | Loopback scaffold integration verified |
+| 2026-12-05 | M2-05 HTTPS authentication | [Secure cookies, direct TLS, and admin denial paths](#m2-https-authentication) | Generated admin flow verified over supplied-certificate HTTPS |

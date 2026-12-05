@@ -3,7 +3,7 @@
 import os
 import time
 
-from session_http import login, request, session_cookie
+from session_http import HTTPS, ORIGIN, login, request, session_cookie
 from totp_http import codes, confirm_response, recover, recovery_codes, reset, setup, verify_code
 
 
@@ -32,6 +32,15 @@ def verify():
     alice_password = os.environ["MIRA_TEST_ALICE_PASSWORD"]
     bob_password = os.environ["MIRA_TEST_BOB_PASSWORD"]
     check_admin(None, 401)
+    if HTTPS:
+        payload = {"username": "alice", "password": alice_password}
+        forwarded = {"X-Forwarded-Host": ORIGIN.removeprefix("https://"), "X-Forwarded-Proto": "https"}
+        assert request(
+            "POST", "/login", payload=payload, headers={**forwarded, "Host": "wrong.test"},
+        )[0] == 400
+        assert request(
+            "POST", "/login", payload=payload, headers=forwarded, origin=ORIGIN.replace("https:", "http:"),
+        )[0] == 403
 
     alice = login("alice", alice_password)
     check_admin(alice, 401)
@@ -58,8 +67,13 @@ def verify():
     bob = complete_totp(pending, factor, enrollment_step)
     assert request("GET", "/items/unknown", cookie=bob)[0] == 404
     check_admin(bob, 401)
+    status, headers, _ = request("POST", "/logout", cookie=bob)
+    assert status == 204
+    session_cookie(headers, 0)
 
-    assert reset(alice, alice_password, "recovery_code", issued[1])[0] == 204
+    status, headers, _ = reset(alice, alice_password, "recovery_code", issued[1])
+    assert status == 204
+    session_cookie(headers, 0)
     check_admin(alice, 401)
     check_admin(login("alice", alice_password), 401)
     print("Admin policy denied password-only, pending, non-admin, and revoked sessions")

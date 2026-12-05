@@ -179,7 +179,10 @@ struct Enrollment {
 
 impl Enrollment {
     async fn authenticate(state: &LoginState, headers: &HeaderMap) -> Result<Self, HttpError> {
-        let token_hash = sessions::cookie_digest(headers)?.ok_or(UNAUTHORIZED)?;
+        let token_hash = state
+            .cookies
+            .digest_from_headers(headers)?
+            .ok_or(UNAUTHORIZED)?;
         let owner =
             sessions::owner_for_token(&state.db, token_hash.clone(), SessionAccess::Application)
                 .await?;
@@ -404,7 +407,10 @@ pub(super) async fn verify_login(
     headers: HeaderMap,
     Json(input): Json<LoginInput>,
 ) -> Result<SessionResponse, HttpError> {
-    let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
+    let token_hash = state
+        .cookies
+        .digest_from_headers(&headers)?
+        .ok_or(UNAUTHORIZED)?;
     let pending = reserve_login_attempt(&state, &token_hash).await?;
     let step = load_step(
         &state,
@@ -452,7 +458,10 @@ pub(super) async fn recover_login(
     Json(input): Json<LoginInput>,
 ) -> Result<SessionResponse, HttpError> {
     let code = Zeroizing::new(input.code);
-    let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
+    let token_hash = state
+        .cookies
+        .digest_from_headers(&headers)?
+        .ok_or(UNAUTHORIZED)?;
     let pending = reserve_login_attempt(&state, &token_hash).await?;
     complete_login(&state, pending, token_hash, recovery_proof(&code)?).await
 }
@@ -509,7 +518,7 @@ async fn complete_login(
     let (step, recovery_hash, invalid) = proof.into_parts();
     let factor = RecordId::new("mira_totp", pending.owner.key.clone());
     let session = RecordId::new("mira_session", pending.owner.key.clone());
-    let (token, new_hash) = sessions::new_token();
+    let (token, new_hash) = state.cookies.new_token();
     let mut response = database::request(
         state
             .db
@@ -533,7 +542,7 @@ async fn complete_login(
     {
         return Err(invalid);
     }
-    sessions::session_response(StatusCode::NO_CONTENT, &token, 1800)
+    state.cookies.issue(StatusCode::NO_CONTENT, &token, 1800)
 }
 
 #[derive(Deserialize)]
@@ -563,7 +572,10 @@ pub(super) async fn reset(
     Json(input): Json<ResetInput>,
 ) -> Result<SessionResponse, HttpError> {
     let recovery_code = input.recovery_code.map(Zeroizing::new);
-    let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
+    let token_hash = state
+        .cookies
+        .digest_from_headers(&headers)?
+        .ok_or(UNAUTHORIZED)?;
     if input.password.is_empty() || input.password.len() > 256 {
         return Err(UNAUTHORIZED);
     }
@@ -624,7 +636,7 @@ pub(super) async fn reset(
     {
         return Err(invalid);
     }
-    Ok(sessions::cleared_session())
+    state.cookies.clear()
 }
 
 fn accepted_step(

@@ -31,9 +31,9 @@ Set `MIRA_HTTP_MODE=proxy`, `MIRA_PUBLIC_ORIGIN` to the public HTTPS origin, and
 
 Configure the proxy to replace client values for `X-Forwarded-Proto` and `X-Forwarded-Host` with a single scheme from its client connection and the public authority. Mira uses the configured public origin for redirects.
 
-## Local admin with TOTP
+## Admin with TOTP
 
-The `totp` feature adds account enrollment, sign-in, recovery, and the guarded `/admin` route. This profile serves HTTP only on `127.0.0.1:3000` and assumes trusted local services. Use a dedicated SurrealDB namespace and database, both named `@NAME@`, on `127.0.0.1:8000`. Use distinct names and database-scoped credentials for separate applications.
+The `totp` feature adds account enrollment, sign-in, recovery, and the guarded `/admin` route. Use a dedicated SurrealDB namespace and database, both named `@NAME@`, on `127.0.0.1:8000`. Use distinct names and database-scoped credentials for separate applications.
 
 Create a database migration user with the `OWNER` role. Supply its credentials as `MIRA_REFERENCE_MIGRATION_USER` and `MIRA_REFERENCE_MIGRATION_PASSWORD` for the migration command.
 
@@ -54,7 +54,9 @@ For the app process, set `MIRA_REFERENCE_DB_PASSWORD` to the runtime identity's 
 cargo run --locked --features totp
 ```
 
-Send JSON with `Content-Type: application/json` and `Origin: http://127.0.0.1:3000` on POST requests. Keep the latest session cookie from the app.
+Use the [direct HTTPS settings](#direct-https) to run this command over TLS. Clients use the certificate name in `MIRA_TLS_SERVER_NAME` and the fixed port in `MIRA_HTTPS_BIND` (3443 by default). Use the same port on the client and listener. Omit the port from the URL on 443. The app checks the resulting Host and Origin and issues host-only `Secure` session cookies in this mode. The default HTTP listener is for trusted local development at `http://127.0.0.1:3000`. Sign in again when switching transport.
+
+Send JSON with `Content-Type: application/json` and the app's exact origin in the `Origin` header on POST requests. Keep the latest session cookie from the app.
 
 1. Send `username` and `password` to `POST /login`. The first administrator can use this password-only cookie to enroll. `GET /admin` returns 401.
 2. Send `password` to `POST /totp/enroll`, then scan the returned QR or enter the setup key. Send the returned `enrollment_id` and six-digit `code` to `POST /totp/enroll/confirm`. Save the single-use recovery codes from the confirmation response. Confirmation revokes the password-only cookie.

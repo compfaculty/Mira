@@ -67,7 +67,7 @@ For a generated app, run `cargo run --locked` from its project directory. The ex
 curl --fail --cacert /path/to/local-ca.pem https://127.0.0.1:3443/healthz
 ```
 
-Mira checks the chain, validity dates, server identity, and key match before opening a listener. A rejected configuration exits with an error. Restart the app after replacing certificate files. With no HTTPS settings, select `MIRA_HTTP_MODE=loopback` or omit the mode to serve development HTTP on `127.0.0.1:3000`. The SurrealDB reference profile supports loopback HTTP only.
+Mira checks the chain, validity dates, server identity, and key match before opening a listener. A rejected configuration exits with an error. Restart the app after replacing certificate files. With no HTTPS settings, select `MIRA_HTTP_MODE=loopback` or omit the mode to serve development HTTP on `127.0.0.1:3000`. The SurrealDB profiles also support [direct HTTPS with authenticated sessions](#run-the-totp-admin-flow-over-https).
 
 ### Try automatic certificates with Let's Encrypt staging
 
@@ -101,7 +101,7 @@ cargo run --locked -p mira-reference-app
 
 For a generated app, use `cargo run --locked`. If the proxy runs on another host, set `MIRA_PROXY_BIND` to the private backend address and restrict ingress to the listed proxies. With a loopback proxy, every process that can connect from the listed loopback address shares that trust boundary.
 
-Configure the proxy to overwrite `X-Forwarded-Proto` with `https` or `http` from its client connection and `X-Forwarded-Host` with the public authority. Send one value for each header. Mira admits requests from a listed peer with HTTPS metadata matching the configured origin and strips forwarding headers before routing. Other requests with a path receive a 308 to the configured HTTPS origin with their path and query preserved. The SurrealDB example still requires loopback development HTTP.
+Configure the proxy to overwrite `X-Forwarded-Proto` with `https` or `http` from its client connection and `X-Forwarded-Host` with the public authority. Send one value for each header. Mira admits requests from a listed peer with HTTPS metadata matching the configured origin and strips forwarding headers before routing. Other requests with a path receive a 308 to the configured HTTPS origin with their path and query preserved. Use the [direct HTTPS settings](#run-the-totp-admin-flow-over-https) when serving the SurrealDB profile over TLS.
 
 ### SurrealDB reference profile
 
@@ -128,7 +128,7 @@ Provision the runtime identity through your administrative client in the same da
 CREATE ONLY mira_service:reference SET password_hash = crypto::argon2::generate($password);
 ```
 
-Run the app in a separate process with `MIRA_REFERENCE_DB_PASSWORD` set to this service password. Existing Viewer credentials need to be replaced with the provisioned service password for this profile. Both services bind to IPv4 loopback and the app connects over a local WebSocket.
+Run the app in a separate process with `MIRA_REFERENCE_DB_PASSWORD` set to this service password. Existing Viewer credentials need to be replaced with the provisioned service password for this profile. Both services bind to IPv4 loopback by default and the app connects to the database over a local WebSocket.
 
 ```sh
 cargo run --locked -p mira-reference-app --features surrealdb
@@ -169,7 +169,7 @@ Apply the reference database migrations through 0008, then run the loopback app 
 cargo run --locked -p mira-reference-app --features totp
 ```
 
-Sign in and send your session cookie and `Origin: http://127.0.0.1:3000` on both requests.
+Sign in and send your session cookie and the app's exact Origin on both requests. The default loopback origin is `http://127.0.0.1:3000`.
 
 1. Send `POST /totp/enroll` with a JSON `password` field to verify your password again. The 201 response contains `enrollment_id`, a locally rendered `qr_svg`, and a manual `setup_key`. View the SVG locally and scan it with your authenticator, or enter the setup key. Treat both as credentials. The response uses `Cache-Control: no-store`.
 2. Send `POST /totp/enroll/confirm` with the `enrollment_id` and the six-digit `code` as JSON strings. A valid code activates the factor and returns 200 with a JSON `recovery_codes` array of eight single-use codes. Save them from this one-time, non-cacheable response. The database stores only their hashes. Invalid codes return 422. Pending enrollment expires after five minutes or five confirmation attempts. Start again with your password if it expires or you sign in again.
@@ -179,15 +179,15 @@ Activation invalidates the password-only cookie. Sign in again and complete the 
 ### Sign in with an authenticator app
 
 1. Send `POST /login` with your username and password. An enrolled account receives 202 and a five-minute pending cookie. The pending cookie can verify a code or sign out. Protected routes require a completed session.
-2. Send `POST /login/totp` with the pending cookie, the same loopback Origin header, and a JSON `code` string containing six digits. Success returns 204 with a rotated cookie valid for 30 minutes. Invalid or previously accepted time steps return 422. A missing, expired, or exhausted pending session returns 401. Sign in with your password again after five verification attempts or five minutes.
+2. Send `POST /login/totp` with the pending cookie, the app's Origin header, and a JSON `code` string containing six digits. Success returns 204 with a rotated cookie valid for 30 minutes. Invalid or previously accepted time steps return 422. A missing, expired, or exhausted pending session returns 401. Sign in with your password again after five verification attempts or five minutes.
 
 Verification accepts the current 30-second step or either adjacent step. Each successful TOTP verification persists its step, and subsequent TOTP verifications must use a newer step. The one-password-attempt-per-second process limit applies when opening another challenge. Enrolled accounts require a build with `--features totp` for new sign-ins.
 
-To use a recovery code, send `POST /login/recovery` with the pending cookie, the same loopback Origin header, and a JSON `code` string containing one of the 32-character lowercase hexadecimal codes. Success returns 204 and a rotated session cookie. Invalid or spent codes return 422. Both methods share the five-attempt budget for the pending cookie. The successful transaction deletes the spent hash and records the account and redemption time in the recovery audit table.
+To use a recovery code, send `POST /login/recovery` with the pending cookie, the app's Origin header, and a JSON `code` string containing one of the 32-character lowercase hexadecimal codes. Success returns 204 and a rotated session cookie. Invalid or spent codes return 422. Both methods share the five-attempt budget for the pending cookie. The successful transaction deletes the spent hash and records the account and redemption time in the recovery audit table.
 
 ### Reset an authenticator factor
 
-Send `POST /totp/reset` with the current completed or pending session cookie, the same loopback Origin header, and a JSON `password` string plus exactly one of `totp_code` or `recovery_code`. Use a TOTP code from a step newer than the last accepted step or an unused recovery code. A reset from a pending session shares that session's five-attempt budget.
+Send `POST /totp/reset` with the current completed or pending session cookie, the app's Origin header, and a JSON `password` string plus exactly one of `totp_code` or `recovery_code`. Use a TOTP code from a step newer than the last accepted step or an unused recovery code. A reset from a pending session shares that session's five-attempt budget.
 
 Success returns 204, clears the cookie, and revokes the account's session, authenticator factor, and all remaining recovery codes. Sign in with the password to enroll a new factor and receive new recovery codes. The reset records the account and time in the reset audit table.
 
@@ -199,7 +199,7 @@ python3 -B examples/reference-app/tests/totp_http.py
 
 ### Verify administrator access
 
-The loopback `totp` profile exposes `GET /admin` as a read-only access check. An operator grants membership through the administrative database client. Bind `$user_id` to the intended user's `mira_user` record ID.
+The `totp` profile exposes `GET /admin` as a read-only access check. An operator grants membership through the administrative database client. Bind `$user_id` to the intended user's `mira_user` record ID.
 
 ```surql
 UPDATE ONLY $user_id SET is_admin = true;
@@ -212,6 +212,14 @@ Run the disposable admin regression against the reference app or a generated app
 ```sh
 python3 -B examples/reference-app/tests/admin_http.py
 ```
+
+### Run the TOTP admin flow over HTTPS
+
+Start the generated or reference app with `--features totp` and the [supplied-certificate HTTPS settings](#serve-https-with-your-certificates). Use the certificate name from `MIRA_TLS_SERVER_NAME` and the fixed listener port from `MIRA_HTTPS_BIND` in the client URL. For example, the default bind and a certificate for `127.0.0.1` use `https://127.0.0.1:3443`. Omit the port for 443. Send that exact HTTPS origin on POST requests. This auth profile supports direct TLS and loopback development HTTP.
+
+HTTPS login, second-factor completion, logout, and reset use the host-only `__Host-mira_session` cookie with `Secure`, `HttpOnly`, and `SameSite=Strict`. Loopback sessions and HTTPS sessions use separate token digests. Sign in again when switching transport. Only a completed second-factor session bound to the active enrollment can authorize an administrator.
+
+To run the admin HTTP regression over a disposable TLS listener, set `MIRA_TEST_AUTH_ORIGIN` to its HTTPS origin and `MIRA_TEST_TLS_CA` to the synthetic CA bundle.
 
 ## Development
 

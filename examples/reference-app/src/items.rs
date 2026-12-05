@@ -4,7 +4,6 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
-    middleware,
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -17,7 +16,7 @@ use surrealdb::{
 
 use crate::{
     database::{self, HttpError, UNAVAILABLE},
-    sessions::{Principal, local_request},
+    sessions::Principal,
 };
 
 const TABLE: &str = "mira_item";
@@ -76,7 +75,6 @@ pub(super) fn router(db: Arc<Surreal<Client>>) -> Router {
         .route("/items", post(create))
         .route("/items/{id}", get(read).put(update).delete(remove))
         .layer(DefaultBodyLimit::max(1024))
-        .layer(middleware::from_fn(local_request))
         .with_state(db)
 }
 
@@ -175,7 +173,8 @@ mod tests {
 
     #[tokio::test]
     async fn requires_local_origin_and_authentication() {
-        let app = router(Arc::new(Surreal::init()));
+        let app =
+            crate::sessions::RequestPolicy::loopback().protect(router(Arc::new(Surreal::init())));
         for (method, uri, host, origin, status) in [
             (
                 "POST",

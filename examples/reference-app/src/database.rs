@@ -32,16 +32,13 @@ pub(super) async fn run() -> io::Result<()> {
     }
 
     let server = mira::Server::from_env()?;
-    if !server.is_loopback() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the SurrealDB profile requires loopback HTTP",
-        ));
-    }
-    server.serve(mira::router().merge(router().await?)).await
+    let policy = crate::sessions::RequestPolicy::for_server(&server)?;
+    server
+        .serve(mira::router().merge(router(policy).await?))
+        .await
 }
 
-async fn router() -> io::Result<Router> {
+async fn router(policy: crate::sessions::RequestPolicy) -> io::Result<Router> {
     #[cfg(feature = "totp")]
     let enrollment_key = crate::totp::EnrollmentKey::from_env()?;
     let password = required_env("MIRA_REFERENCE_DB_PASSWORD")?;
@@ -55,14 +52,17 @@ async fn router() -> io::Result<Router> {
 
     // Cloning the SDK handle creates a new database session.
     let db = Arc::new(db);
-    let app = readiness_router(db.clone()).merge(crate::items::router(db.clone()));
+    let readiness = readiness_router(db.clone());
+    let app = crate::items::router(db.clone());
     #[cfg(feature = "totp")]
     let app = app.merge(crate::admin::router(db.clone()));
-    Ok(app.merge(crate::sessions::router(
+    let app = app.merge(crate::sessions::router(
         db,
+        policy.cookies,
         #[cfg(feature = "totp")]
         enrollment_key,
-    )))
+    ));
+    Ok(readiness.merge(policy.protect(app)))
 }
 
 pub(super) async fn request<T>(

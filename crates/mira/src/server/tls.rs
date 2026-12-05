@@ -22,7 +22,7 @@ use super::invalid;
 
 const MAX_PEM_BYTES: u64 = 1024 * 1024;
 
-pub(super) fn from_env() -> io::Result<TlsAcceptor> {
+pub(super) fn from_env() -> io::Result<(TlsAcceptor, ServerName<'static>)> {
     let name = env::var("MIRA_TLS_SERVER_NAME")
         .ok()
         .and_then(|value| ServerName::try_from(value).ok())
@@ -33,7 +33,8 @@ pub(super) fn from_env() -> io::Result<TlsAcceptor> {
         None => public_roots(),
     };
     let key_pem = read_pem(&required_file("MIRA_TLS_KEY")?, "MIRA_TLS_KEY")?;
-    validated_acceptor(chain, &key_pem, &name, &roots)
+    let acceptor = validated_acceptor(chain, &key_pem, &name, &roots)?;
+    Ok((acceptor, name))
 }
 
 pub(super) fn public_roots() -> RootCertStore {
