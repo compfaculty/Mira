@@ -29,6 +29,8 @@ The reverse-proxy profile admits HTTPS only when the immediate TCP peer is on th
 
 Verify first-admin setup, login, logout, account recovery and factor replacement in the scaffold. Test invalid and expired codes, concurrent reuse, enrollment bypass, unauthorized factor changes, rate limits, and invalidated sessions and recovery codes.
 
+For a password sign-in with valid input admitted by the process throttle, the reference app and scaffold perform one database-side Argon2 check. An unknown username or missing hash uses a synthetic fallback with the pinned SurrealDB generation defaults. Only a matching stored hash can authorize a session. Unknown usernames and wrong passwords receive the same non-cacheable 401 response. Malformed hashes, different work factors, and database lookup effects can still produce timing differences.
+
 The loopback reference app's opt-in enrollment profile uses password re-verification and binds each five-minute setup to its originating session. Confirmation allows five attempts and accepts the current 30-second TOTP step or either adjacent step. The activation update records the accepted step and retires the pending setup. The database stores the secret encrypted with a separate operator-managed key. [Enrollment setup](../../README.md#enroll-an-authenticator-app)
 
 Enrolled users receive a five-minute pending session after password verification. Protected routes require a completed session bound to the active enrollment. Completing the challenge consumes a strictly newer TOTP step and rotates the session token in one transaction. Each pending session allows five verification attempts. [Sign-in flow](../../README.md#sign-in-with-an-authenticator-app)

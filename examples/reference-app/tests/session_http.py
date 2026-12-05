@@ -43,16 +43,20 @@ def session_cookie(headers, max_age):
     return pair
 
 
-def login(username, password, *, pending=False):
+def password_attempt(username, password):
     for attempt in range(3):
-        status, headers, _ = request(
+        response = request(
             "POST", "/login", payload={"username": username, "password": password}
         )
-        if status == 429 and attempt < 2:
-            time.sleep(1.1)
-            continue
-        assert status == (202 if pending else 204), status
-        return session_cookie(headers, 300 if pending else 1800)
+        if response[0] != 429 or attempt == 2:
+            return response
+        time.sleep(1.1)
+
+
+def login(username, password, *, pending=False):
+    status, headers, _ = password_attempt(username, password)
+    assert status == (202 if pending else 204), status
+    return session_cookie(headers, 300 if pending else 1800)
 
 
 def verify():
@@ -64,9 +68,14 @@ def verify():
         assert request(method, "/items/unknown")[0] == 401
     assert request("POST", "/items", payload={"title": "No session"})[0] == 401
     assert request("GET", "/items/unknown", cookie=f"{COOKIE}=invalid")[0] == 401
-    wrong = "incorrect fixture password"
+    # This public input matches the fallback hash and must still be denied.
+    wrong = "mira-public-fallback-reference"
     assert wrong != alice_password
-    assert request("POST", "/login", payload={"username": "alice", "password": wrong})[0] == 401
+    for username in ("alice", "nonexistent-fixture-user"):
+        status, headers, body = password_attempt(username, wrong)
+        assert (status, body) == (401, b"authentication required")
+        assert headers.get("Set-Cookie") is None
+        assert headers["Cache-Control"] == "no-store"
 
     alice = login("alice", alice_password)
     bob = login("bob", bob_password)

@@ -9,7 +9,7 @@ Last updated: 2026-12-05.
 - Milestone M0: research delivered and baseline gate closed. See the [baseline report](../docs/research/baseline-report.md), [dependency inventory](../docs/research/dependency-inventory.md), [Infinity report](../docs/research/infinity-report.md), and [risk register](../docs/research/risk-register.md).
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
 - Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
-- M2-02 started with session authentication and owner-based authorization for the reference app's CRUD routes. [Verification](#m2-reference-sessions-and-authorization)
+- M2-02 added session authentication, owner-based CRUD authorization, and a default-cost Argon2 fallback for unknown logins. [Verification](#m2-reference-sessions-and-authorization)
 - M2-03 delivered an offline-capable CLI scaffold for a minimal loopback app. [Verification](#m2-minimal-app-scaffold)
 - M2-04 added supplied-certificate HTTPS to the scaffold and default reference app. [Verification](#m2-supplied-certificate-https)
 - M2-04 added an opt-in Let's Encrypt staging profile with locally verified HTTP-01 and renewal. [Verification](#m2-acme-http-01)
@@ -91,7 +91,29 @@ The approved, digest-verified patched SurrealDB 4.0.1 server ran in disposable, 
 
 The SDK-enabled binaries built with Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. Formatting, default-profile Clippy and workspace tests, and `git diff --check` passed. Independent static review found no blocking issue for the loopback profile. The lockfile adds direct references to already locked versions of `hex`, `rand`, and `sha2`. Broad supply-chain audits were skipped.
 
-The loopback profile trusts local services and the database runtime identity. Its login throttle is process-local and shared by all users. Password verification can take longer for a known username than for an unknown one. A request already admitted may finish after concurrent revocation. Production authentication and authorization work remains open under M2-02.
+The loopback profile trusts local services and the database runtime identity. The login throttle is process-local and shared by all users. A request already admitted may finish after concurrent revocation. Production rate limiting and wider authorization policy remain open under M2-02.
+
+### Password sign-in timing
+
+The shared session module uses SurrealDB's pinned default Argon2 cost for a synthetic fallback hash. Only a matching stored hash can authorize a session. Independent review confirmed that the typed hash guard prevents a public fallback match from authorizing a missing account or an existing record without a password hash. No schema or dependency changes were required.
+
+The digest-verified patched SurrealDB 4.0.1 ran in a disposable Linux ARM64 container with loopback only, using Rust 1.100.0 for the reference app. In seven alternating HTTP denial attempts per account type, spaced above the throttle interval, median latency was 31.9 ms for a known user and 5.5 ms for an unknown user before the change. After the change the medians were 33.9 ms and 34.6 ms. This measures one fixture with default-cost hashes. The test suite uses response assertions without timing thresholds.
+
+The fixture verified that the synthetic password matches its fallback hash, then denied that password for both an absent username and a real fixture account whose hash was missing. Both returned 401 without a session cookie. `python3 -B examples/reference-app/tests/session_http.py` passed over loopback HTTP and supplied-certificate HTTPS. `python3 -B examples/reference-app/tests/admin_http.py` exercised the existing TOTP admin flow over supplied-certificate HTTPS.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-reference-app --features surrealdb --locked --offline -j 2
+cargo test --workspace --features mira-reference-app/totp,mira-reference-app/acme --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo build --locked --offline -p mira-reference-app --features totp -j 2
+git diff --check
+```
+
+These commands passed. The doc-test command found zero doctests. Cargo audit, deny, and vet were unavailable locally. Hosted CI was outside this run.
 
 ## M2 minimal app scaffold
 
@@ -497,3 +519,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 reverse-proxy authentication | [Secure cookies, peer trust, and admin denial paths](#m2-reverse-proxy-authentication) | Generated admin flow verified through a TLS-terminating proxy |
 | 2026-12-05 | M2-05 ACME authentication | [Pebble HTTP-01, Secure cookies, and admin denial paths](#m2-acme-authentication) | Generated app obtained a certificate and completed the admin flow in the same process |
 | 2026-12-05 | M2-06 shutdown across server modes | [Signal, proxy trust, and Pebble verification](#m2-graceful-shutdown) | All four modes drained requests and enforced the deadline |
+| 2026-12-05 | M2-02 password sign-in timing | [Argon2 fallback and denial-path verification](#password-sign-in-timing) | Verified default-cost mitigation. Production rate limiting and wider policy remain open |

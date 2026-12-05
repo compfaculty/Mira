@@ -91,6 +91,17 @@ impl RequestPolicy {
     }
 }
 
+// Public test vector generated with SurrealDB 4.0.1's default Argon2 settings.
+const MISSING_USER_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$8savyxHQO0zHoZ6joIkc/w$xKIkbwPKAOCcRI0tMlA/g70NH0h+HR78CA1++YaK6aQ";
+const VERIFY_PASSWORD: &str = "
+LET $user = (SELECT id, password_hash FROM mira_user WHERE username = $username LIMIT 1)[0];
+LET $has_hash = type::is_string($user.password_hash);
+LET $verified = crypto::argon2::compare(
+    IF $has_hash { $user.password_hash } ELSE { $missing_user_hash }, $password
+);
+RETURN IF $has_hash AND $verified { $user.id } ELSE { NONE };";
+const VERIFIED_OWNER: usize = 3;
+
 const ISSUE_SESSION: &str = "
 BEGIN;
 LET $enrollment = SELECT VALUE enrollment_id FROM ONLY $factor WHERE verified_at != NONE;
@@ -267,18 +278,18 @@ async fn login(
     let mut response = database::request(
         state
             .db
-            .query(
-                "SELECT VALUE id FROM mira_user WHERE username = $username
-             AND crypto::argon2::compare(password_hash, $password) LIMIT 1",
-            )
+            .query(VERIFY_PASSWORD)
             .bind(("username", input.username))
-            .bind(("password", input.password)),
+            .bind(("password", input.password))
+            .bind(("missing_user_hash", MISSING_USER_HASH)),
     )
     .await?
     .check()
     .map_err(|_| UNAVAILABLE)?;
-    let ids: Vec<RecordId> = response.take(0).map_err(|_| UNAVAILABLE)?;
-    let owner = ids.into_iter().next().ok_or(UNAUTHORIZED)?;
+    let owner = response
+        .take::<Option<RecordId>>(VERIFIED_OWNER)
+        .map_err(|_| UNAVAILABLE)?
+        .ok_or(UNAUTHORIZED)?;
     let session = RecordId::new("mira_session", owner.key.clone());
     let factor = RecordId::new("mira_totp", owner.key.clone());
     let (token, token_hash) = state.cookies.new_token();
