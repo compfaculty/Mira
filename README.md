@@ -215,7 +215,9 @@ python3 -B examples/reference-app/tests/admin_http.py
 
 ### Run the TOTP admin flow over HTTPS
 
-Start the generated or reference app with `--features totp` and either the [supplied-certificate settings](#serve-https-with-your-certificates) or the [reverse-proxy settings](#serve-behind-a-reverse-proxy). With a supplied certificate, the client URL uses the certificate name and fixed listener port, such as `https://127.0.0.1:3443`. Behind a proxy, the client URL uses `MIRA_PUBLIC_ORIGIN`. Send that HTTPS origin on POST requests, omitting the port for 443. Keep the backend reachable only from the configured proxies and use a trusted backend link because it carries the forwarded requests after TLS termination.
+For [ACME HTTPS](#try-automatic-certificates-with-lets-encrypt-staging), start the generated or reference app with `--features totp,acme`. Use `https://<MIRA_TLS_SERVER_NAME>` as the public origin. Public HTTPS uses port 443 even when it forwards to a different local `MIRA_HTTPS_BIND` port. The HTTP listener serves ACME challenges and redirects to HTTPS after a certificate becomes available.
+
+For [supplied certificates](#serve-https-with-your-certificates) or [reverse-proxy HTTPS](#serve-behind-a-reverse-proxy), start the app with `--features totp`. With a supplied certificate, the client URL uses the certificate name and fixed listener port, such as `https://127.0.0.1:3443`. Behind a proxy, use `MIRA_PUBLIC_ORIGIN` and keep the backend link private and reachable only from the configured proxies. Send the public HTTPS origin on POST requests, omitting the port for 443.
 
 HTTPS login, second-factor completion, logout, and reset use the host-only `__Host-mira_session` cookie with `Secure`, `HttpOnly`, and `SameSite=Strict`. Loopback sessions and HTTPS sessions use separate token digests. Sign in again when switching transport. Only a completed second-factor session bound to the active enrollment can authorize an administrator.
 
@@ -225,6 +227,12 @@ On Linux, run the proxy regression against a TOTP-enabled binary with the same d
 
 ```sh
 python3 -B crates/mira/tests/proxy.py /path/to/app-binary --auth
+```
+
+Run the ACME auth regression with a generated binary built with `--features totp,acme` and the same disposable database and synthetic accounts. Use an isolated environment with external network access disabled. The fixture creates its own CA and verifies the HTTP listener both before and after a valid cached certificate becomes available.
+
+```sh
+python3 -B crates/mira/tests/acme_auth.py /path/to/app-binary
 ```
 
 ## Development

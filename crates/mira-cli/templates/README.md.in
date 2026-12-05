@@ -54,7 +54,11 @@ For the app process, set `MIRA_REFERENCE_DB_PASSWORD` to the runtime identity's 
 cargo run --locked --features totp
 ```
 
-Use the [direct HTTPS settings](#direct-https) or the [reverse-proxy HTTPS settings](#reverse-proxy-https) to run this command over TLS. With direct HTTPS, clients use the certificate name in `MIRA_TLS_SERVER_NAME` and the fixed port in `MIRA_HTTPS_BIND` (3443 by default). Use the same port on the client and listener. Behind a proxy, clients use `MIRA_PUBLIC_ORIGIN`. Omit port 443 from the client Origin. Both profiles issue host-only `Secure` session cookies. Keep the backend link private and reachable only by the configured proxies. The default HTTP listener is for trusted local development at `http://127.0.0.1:3000`. Sign in again when switching between loopback HTTP and HTTPS.
+Use the [direct HTTPS settings](#direct-https) or the [reverse-proxy HTTPS settings](#reverse-proxy-https) to run this command over TLS. With a supplied certificate, clients use the certificate name in `MIRA_TLS_SERVER_NAME` and the fixed port in `MIRA_HTTPS_BIND` (3443 by default). Behind a proxy, clients use `MIRA_PUBLIC_ORIGIN`. Keep the backend link private and reachable only by the configured proxies.
+
+For ACME, start the app with `cargo run --locked --features totp,acme`. Use `https://<MIRA_TLS_SERVER_NAME>` on public port 443, even when that port forwards to a different local HTTPS bind port. The ACME HTTP listener serves challenges and redirects to HTTPS once a certificate becomes available.
+
+Omit port 443 from the client Origin. All HTTPS profiles issue host-only `Secure` session cookies. The loopback HTTP profile is for trusted local development at `http://127.0.0.1:3000`. Sign in again when switching between loopback HTTP and HTTPS.
 
 Send JSON with `Content-Type: application/json` and the app's exact origin in the `Origin` header on POST requests. Keep the latest session cookie from the app.
 

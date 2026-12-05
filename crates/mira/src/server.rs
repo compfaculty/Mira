@@ -150,6 +150,19 @@ impl Server {
         matches!(self.transport, Transport::Loopback)
     }
 
+    /// Returns the canonical HTTP authority for direct HTTPS requests.
+    ///
+    /// ACME uses the configured DNS hostname at public port 443, including
+    /// when that port forwards to a different local port. Supplied TLS uses
+    /// the certificate name and fixed listener port.
+    pub fn direct_https_authority(&self) -> Option<String> {
+        #[cfg(all(feature = "acme", unix))]
+        if let Transport::Acme(config) = &self.transport {
+            return Some(config.public_hostname().to_owned());
+        }
+        self.supplied_https_authority()
+    }
+
     /// Returns the canonical HTTP authority for a supplied-certificate TLS listener.
     ///
     /// The host is the verified certificate name. The listener port is included

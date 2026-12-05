@@ -22,6 +22,7 @@ Last updated: 2026-12-05.
 - M2-05 includes the same default admin guard and first-admin enrollment flow in the CLI scaffold's loopback TOTP profile. [Verification](#m2-scaffold-authentication)
 - M2-05 serves the generated TOTP admin flow over supplied-certificate HTTPS with Secure, transport-specific cookies. [Verification](#m2-https-authentication)
 - M2-05 serves the generated TOTP admin flow through a trusted TLS-terminating reverse proxy. [Verification](#m2-reverse-proxy-authentication)
+- M2-05 serves the generated TOTP admin flow over ACME HTTPS with Secure cookies and an HTTP listener dedicated to challenges and redirects. [Verification](#m2-acme-authentication)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -365,7 +366,34 @@ python3 -B crates/mira/tests/proxy.py /mira-scaffold-proxy-minimal
 git diff --check
 ```
 
-The standalone Cargo commands ran in the generated project. Broad dependency audits and the existing Pebble integration fixture were outside this slice. Authentication with ACME remains open.
+The standalone Cargo commands ran in the generated project. Broad dependency audits and the existing Pebble integration fixture were outside this slice.
+
+## M2 ACME authentication
+
+The generated and reference TOTP profiles use the lowercased ACME hostname on public HTTPS port 443 for Host and Origin checks. Local port forwarding leaves the public origin unchanged. The auth policy uses the existing Secure HTTPS cookie mode. [Operator setup](../README.md#run-the-totp-admin-flow-over-https)
+
+The previous generated binary rejected ACME mode at startup. The regression uses a synthetic cached certificate and the digest-verified SurrealDB 4.0.1 binary in a network-disabled Linux ARM64 container. Before a certificate is available, the HTTP listener returns 404 for admin and login requests and the TLS handshake fails. With a valid certificate, plaintext requests receive a canonical 308 redirect and no cookie, even when they carry a valid completed admin cookie and spoof HTTPS forwarding headers. Over TLS, GET and HEAD on `/admin` return 401 with password-only and pending sessions and 204 after TOTP or recovery for a current administrator. The fixture checks Secure cookie flags on login, session rotation, logout, and factor reset.
+
+Independent review checked the TLS router boundary, canonical authority, cookie mode, and admin session policy. The HTTP fixture exercises both the canonical and an untrusted Host. The separate Pebble lifecycle suite verifies local HTTP-01 issuance, cached restart, renewal, outage, expiry, and recovery. Public Let's Encrypt staging and broad dependency audits remain outside this slice. Workspace manifests, the lockfile, and migrations are unchanged.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo build --locked --offline -p mira-cli
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+cargo test --locked --offline --features totp,acme -j 2
+cargo build --locked --offline --features totp,acme -j 2
+python3 -B crates/mira/tests/acme_auth.py /out/debug/scaffold-auth
+python3 -B crates/mira/tests/acme.py /path/to/pebble /path/to/pebble-challtestsrv
+cargo build --locked --offline -p mira-reference-app
+python3 -B crates/mira/tests/https.py target/debug/mira-reference-app
+git diff --check
+```
+
+The standalone Cargo commands ran in the generated project. All seven generated-app unit tests passed, as did the scaffold smoke test and all 24 supplied-certificate startup denials.
 
 ## Canceled multi-engine coding agent pilot
 
@@ -405,3 +433,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 scaffold authentication | [First-admin enrollment and completed-sign-in enforcement](#m2-scaffold-authentication) | Loopback scaffold integration verified |
 | 2026-12-05 | M2-05 HTTPS authentication | [Secure cookies, direct TLS, and admin denial paths](#m2-https-authentication) | Generated admin flow verified over supplied-certificate HTTPS |
 | 2026-12-05 | M2-05 reverse-proxy authentication | [Secure cookies, peer trust, and admin denial paths](#m2-reverse-proxy-authentication) | Generated admin flow verified through a TLS-terminating proxy |
+| 2026-12-05 | M2-05 ACME authentication | [Secure cookies, HTTP isolation, and admin denial paths](#m2-acme-authentication) | Generated admin flow verified with a valid cached ACME certificate |

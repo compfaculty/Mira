@@ -18,7 +18,7 @@ SETTINGS = (
 )
 
 
-def create_certificates(directory):
+def create_certificates(directory, subject_alt_name="IP:127.0.0.1"):
     def openssl(*args):
         subprocess.run(
             ["openssl", *args], cwd=directory, check=True, stdout=subprocess.DEVNULL,
@@ -49,7 +49,7 @@ def create_certificates(directory):
     )
     (directory / "serial").write_text("03\n")
     (directory / "index").touch()
-    (directory / "ca.cnf").write_text("""[ca]
+    (directory / "ca.cnf").write_text(f"""[ca]
 default_ca = issuer
 [issuer]
 new_certs_dir = .
@@ -69,7 +69,7 @@ basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature
 authorityKeyIdentifier = keyid:always
 extendedKeyUsage = serverAuth
-subjectAltName = IP:127.0.0.1
+subjectAltName = {subject_alt_name}
 """)
     openssl(
         "ca", "-batch", "-notext", "-config", "ca.cnf", "-in", "leaf.csr", "-out", "leaf.pem",

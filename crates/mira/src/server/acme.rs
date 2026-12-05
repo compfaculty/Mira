@@ -97,6 +97,10 @@ impl Config {
         })
     }
 
+    pub(super) fn public_hostname(&self) -> &str {
+        &self.name
+    }
+
     pub(super) async fn serve(self, https: TcpListener, app: Router) -> io::Result<()> {
         let http = TcpListener::bind(self.http_bind).await?;
         let cached = self.storage.read(CERTIFICATE_FILE)?.and_then(|bytes| {

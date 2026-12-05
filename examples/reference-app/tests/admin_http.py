@@ -55,7 +55,7 @@ def check_untrusted_backend(cookie):
         connection.close()
 
 
-def verify():
+def verify(check_completed_session=check_untrusted_backend):
     alice_password = os.environ["MIRA_TEST_ALICE_PASSWORD"]
     bob_password = os.environ["MIRA_TEST_BOB_PASSWORD"]
     check_admin(None, 401)
@@ -79,7 +79,7 @@ def verify():
     check_admin(pending, 401)
     alice = complete_totp(pending, factor, enrollment_step)
     check_admin(alice, 204)
-    check_untrusted_backend(alice)
+    check_completed_session(alice)
     check_admin(pending, 401)
 
     pending = login("alice", alice_password, pending=True)

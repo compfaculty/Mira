@@ -48,12 +48,12 @@ impl RequestPolicy {
             return Self::https(authority.clone(), true);
         }
         let authority = server
-            .supplied_https_authority()
+            .direct_https_authority()
             .and_then(|authority| authority.parse().ok())
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "the SurrealDB profile requires loopback HTTP, supplied-certificate HTTPS with a fixed port, or proxy HTTPS",
+                    "the SurrealDB profile requires loopback HTTP, direct HTTPS with a canonical authority, or proxy HTTPS",
                 )
             })?;
         Self::https(authority, false)
