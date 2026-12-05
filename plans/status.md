@@ -403,6 +403,10 @@ The repeatable integration now provisions its own database, builds the scaffold 
 python3 -B crates/mira/tests/acme_pebble_auth.py /path/to/pebble /path/to/pebble-challtestsrv /path/to/surreal
 ```
 
+CI defines a separate **Live Pebble TOTP integration** job for pushes to `main` and same-repository pull requests. It verifies the pinned fixture digests before extraction or execution and fetches locked Cargo dependencies before starting the network-disabled ARM64 test container. The patched database fixture stays private, and the download URL is available only to the retrieval step. The hosted run needs the `MIRA_SURREAL_FIXTURE_URL` Actions secret. [CI workflow](../.github/workflows/ci.yml) · [Setup](../README.md#run-the-totp-admin-flow-over-https)
+
+The local replay used retained downloads, verified all three digests, fetched into an empty Cargo cache, and passed the integration using the CI container command. A modified archive failed verification before extraction. The missing-secret check, workflow shell syntax, ShellCheck, and independent review passed. Hosted execution remains pending the approved fixture URL.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.

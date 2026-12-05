@@ -30,3 +30,77 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --locked
+
+  pebble-totp:
+    name: Live Pebble TOTP integration
+    # The approved database binary is a private fixture.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUST_IMAGE: rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
+      RUST_TOOLCHAIN: 1.100.0-aarch64-unknown-linux-gnu
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download and verify fixture binaries
+        env:
+          SURREAL_FIXTURE_URL: ${{ secrets.MIRA_SURREAL_FIXTURE_URL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SURREAL_FIXTURE_URL" ]]; then
+            echo "::error::Set the MIRA_SURREAL_FIXTURE_URL Actions secret to an HTTPS download of the patched ARM64 SurrealDB binary from ADR 0004."
+            exit 1
+          fi
+
+          fixture_dir="$RUNNER_TEMP/pebble-totp/fixtures"
+          mkdir -p "$fixture_dir"
+          cd "$fixture_dir"
+          download() {
+            curl --disable --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+              --location --max-time 120 --retry 2 --output "$1" -- "$2"
+          }
+
+          pebble_release=https://github.com/letsencrypt/pebble/releases/download/v2.10.3
+          download pebble.tar.gz "$pebble_release/pebble-linux-arm64.tar.gz"
+          download challtestsrv.tar.gz "$pebble_release/pebble-challtestsrv-linux-arm64.tar.gz"
+          download surreal "$SURREAL_FIXTURE_URL"
+
+          sha256sum --check --strict <<'CHECKSUMS'
+          1dc8fa9b1dd68529eb62fe685d3a40d5929cea8a17fefbff0940aed0901a1a47  pebble.tar.gz
+          3e8af6b09afbe06f8274caeeabccf4972fd433226d6592e6cc7bf90006cc1982  challtestsrv.tar.gz
+          fcd3daedd6153c53da44846da549ff5ba1d80d6694a3b20afde400124282d0f6  surreal
+          CHECKSUMS
+
+          tar -xOzf pebble.tar.gz pebble-linux-arm64/linux/arm64/pebble > pebble
+          tar -xOzf challtestsrv.tar.gz pebble-challtestsrv-linux-arm64/linux/arm64/pebble-challtestsrv > pebble-challtestsrv
+          chmod 0555 pebble pebble-challtestsrv surreal
+
+      - name: Fetch locked Cargo dependencies
+        run: |
+          cargo_cache="$RUNNER_TEMP/pebble-totp/cargo"
+          mkdir -p "$cargo_cache"
+          docker pull --platform linux/arm64 "$RUST_IMAGE"
+          docker run --rm --pull never --platform linux/arm64 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$cargo_cache,target=/cargo" \
+            --env CARGO_HOME=/cargo --env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" \
+            --workdir /source "$RUST_IMAGE" cargo fetch --locked --target aarch64-unknown-linux-gnu
+
+      - name: Run the integration with loopback only
+        run: |
+          test_dir="$RUNNER_TEMP/pebble-totp"
+          docker run --rm --pull never --platform linux/arm64 --network none \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$test_dir/fixtures,target=/fixtures,readonly" \
+            --mount "type=bind,source=$test_dir/cargo/registry,target=/cargo/registry,readonly" \
+            --env CARGO_HOME=/cargo --env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" \
+            --workdir /source "$RUST_IMAGE" python3 -B crates/mira/tests/acme_pebble_auth.py \
+            /fixtures/pebble /fixtures/pebble-challtestsrv /fixtures/surreal
