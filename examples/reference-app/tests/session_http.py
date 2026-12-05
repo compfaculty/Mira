@@ -50,7 +50,7 @@ def password_attempt(username, password):
         )
         if response[0] != 429 or attempt == 2:
             return response
-        time.sleep(1.1)
+        time.sleep(int(response[1].get("Retry-After", "1")) + 0.1)
 
 
 def login(username, password, *, pending=False):

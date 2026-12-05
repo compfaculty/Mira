@@ -148,7 +148,9 @@ After applying migration 0003, provision users through your administrative clien
 CREATE ONLY mira_user SET username = $username, password_hash = crypto::argon2::generate($password);
 ```
 
-`POST /login` takes JSON with `username` and `password` and sets an HttpOnly, SameSite=Strict cookie. The password must fit in 256 UTF-8 bytes. Sessions expire after 30 minutes, and a new login replaces that user's prior session. `POST /logout` revokes the presented session and clears the cookie. The login endpoint allows one verification attempt per second per app process. For requests with valid input, the database checks the account's Argon2 hash or a fallback hash with the same default cost as the provisioning command. A wrong password and an unknown username receive the same 401 response. The database service identity can read user password hashes for database-side verification, so protect its credential alongside the operator credential.
+`POST /login` takes JSON with `username` and `password` and sets an HttpOnly, SameSite=Strict cookie. The password must fit in 256 UTF-8 bytes. Sessions expire after 30 minutes, and a new login replaces that user's prior session. `POST /logout` revokes the presented session and clears the cookie. Loopback HTTP allows one password verification attempt per second per app process. For requests admitted by the limiter, the database checks the account's Argon2 hash or a fallback hash with the same default cost as the provisioning command. A wrong password and an unknown username receive the same 401 response. The database service identity can read user password hashes for database-side verification, so protect its credential alongside the operator credential.
+
+For HTTPS sign-in, apply migration `0009_login_rate_limit` before serving traffic. Direct TLS, ACME, and trusted reverse-proxy modes share a login budget in the app's SurrealDB database. Bursts allow up to eight attempts across the database and five per username bucket. The global budget refills one attempt per 100 ms and each username bucket refills one per 12 seconds. A limited request receives `429 Too Many Requests` with `Retry-After: 12`. An unavailable budget fails closed with `503 Service Unavailable`. [Rate limit scope and deployment behavior](docs/specs/web-foundations.md#https-login-rate-limits)
 
 Use the literal origin `http://127.0.0.1:3000` and send it as the `Origin` header on login, logout, and item mutations. This loopback HTTP profile assumes trusted local services, including other ports on that host. Keep it off reverse proxies and shared hosts. A request already admitted with a valid session may finish after concurrent logout or session rotation.
 
@@ -165,9 +167,15 @@ To run the session denial-path test, provision synthetic users `alice` and `bob`
 python3 -B examples/reference-app/tests/session_http.py
 ```
 
+Run the HTTPS rate-limit regression against a freshly migrated disposable database using the same fixture credentials. The script starts two copies of the supplied binary, then restarts the app to verify persistence and refill.
+
+```sh
+python3 -B examples/reference-app/tests/login_rate_limit.py /path/to/app-binary
+```
+
 ### Enroll an authenticator app
 
-Apply the reference database migrations through 0008, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
+Apply the reference database migrations through 0009, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
 
 ```sh
 cargo run --locked -p mira-reference-app --features totp
@@ -185,7 +193,7 @@ Activation invalidates the password-only cookie. Sign in again and complete the 
 1. Send `POST /login` with your username and password. An enrolled account receives 202 and a five-minute pending cookie. The pending cookie can verify a code or sign out. Protected routes require a completed session.
 2. Send `POST /login/totp` with the pending cookie, the app's Origin header, and a JSON `code` string containing six digits. Success returns 204 with a rotated cookie valid for 30 minutes. Invalid or previously accepted time steps return 422. A missing, expired, or exhausted pending session returns 401. Sign in with your password again after five verification attempts or five minutes.
 
-Verification accepts the current 30-second step or either adjacent step. Each successful TOTP verification persists its step, and subsequent TOTP verifications must use a newer step. The one-password-attempt-per-second process limit applies when opening another challenge. Enrolled accounts require a build with `--features totp` for new sign-ins.
+Verification accepts the current 30-second step or either adjacent step. Each successful TOTP verification persists its step, and subsequent TOTP verifications must use a newer step. Opening another challenge uses the login budget for the configured transport. Enrolled accounts require a build with `--features totp` for new sign-ins.
 
 To use a recovery code, send `POST /login/recovery` with the pending cookie, the app's Origin header, and a JSON `code` string containing one of the 32-character lowercase hexadecimal codes. Success returns 204 and a rotated session cookie. Invalid or spent codes return 422. Both methods share the five-attempt budget for the pending cookie. The successful transaction deletes the spent hash and records the account and redemption time in the recovery audit table.
 

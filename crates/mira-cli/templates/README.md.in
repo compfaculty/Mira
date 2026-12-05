@@ -60,6 +60,8 @@ For ACME, start the app with `cargo run --locked --features totp,acme`. Use `htt
 
 Omit port 443 from the client Origin. All HTTPS profiles issue host-only `Secure` session cookies. The loopback HTTP profile is for trusted local development at `http://127.0.0.1:3000`. Sign in again when switching between loopback HTTP and HTTPS.
 
+HTTPS password sign-in requires migration `0009_login_rate_limit`. All app instances using the same database share a burst of eight attempts with one attempt restored per 100 ms. Each submitted username maps to a bucket that allows a burst of five attempts and restores one per 12 seconds. A limited request receives `429` with `Retry-After: 12`. Sign-in returns `503` if the database cannot confirm the reservation.
+
 Send JSON with `Content-Type: application/json` and the app's exact origin in the `Origin` header on POST requests. Keep the latest session cookie from the app.
 
 1. Send `username` and `password` to `POST /login`. The first administrator can use this password-only cookie to enroll. `GET /admin` returns 401.

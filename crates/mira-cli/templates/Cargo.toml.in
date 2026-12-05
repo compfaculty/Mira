@@ -9,7 +9,7 @@ publish = false
 
 [features]
 acme = ["mira/acme"]
-surrealdb = ["axum/json", "dep:hex", "dep:rand", "dep:serde", "dep:sha2", "dep:surrealdb", "tokio/time"]
+surrealdb = ["axum/json", "dep:hex", "dep:rand", "dep:serde", "dep:sha2", "dep:surrealdb", "tokio/sync", "tokio/time"]
 totp = ["surrealdb", "dep:aws-lc-rs", "dep:qrcode", "dep:totp-rs", "dep:zeroize"]
 
 [dependencies]

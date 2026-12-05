@@ -1,6 +1,6 @@
 # Current status
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-06.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -9,7 +9,7 @@ Last updated: 2026-12-05.
 - Milestone M0: research delivered and baseline gate closed. See the [baseline report](../docs/research/baseline-report.md), [dependency inventory](../docs/research/dependency-inventory.md), [Infinity report](../docs/research/infinity-report.md), and [risk register](../docs/research/risk-register.md).
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
 - Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
-- M2-02 added session authentication, owner-based CRUD authorization, and a default-cost Argon2 fallback for unknown logins. [Verification](#m2-reference-sessions-and-authorization)
+- M2-02 added session authentication, owner-based CRUD authorization, a default-cost Argon2 fallback for unknown logins, and durable HTTPS login rate limits. [Verification](#m2-reference-sessions-and-authorization)
 - M2-03 delivered an offline-capable CLI scaffold for a minimal loopback app. [Verification](#m2-minimal-app-scaffold)
 - M2-04 added supplied-certificate HTTPS to the scaffold and default reference app. [Verification](#m2-supplied-certificate-https)
 - M2-04 added an opt-in Let's Encrypt staging profile with locally verified HTTP-01 and renewal. [Verification](#m2-acme-http-01)
@@ -91,7 +91,7 @@ The approved, digest-verified patched SurrealDB 4.0.1 server ran in disposable, 
 
 The SDK-enabled binaries built with Rust 1.100.0 and `cargo test --workspace --locked --offline --features mira-reference-app/surrealdb --no-run -j 2`. Formatting, default-profile Clippy and workspace tests, and `git diff --check` passed. Independent static review found no blocking issue for the loopback profile. The lockfile adds direct references to already locked versions of `hex`, `rand`, and `sha2`. Broad supply-chain audits were skipped.
 
-The loopback profile trusts local services and the database runtime identity. The login throttle is process-local and shared by all users. A request already admitted may finish after concurrent revocation. Production rate limiting and wider authorization policy remain open under M2-02.
+The loopback profile trusts local services and the database runtime identity. Its login throttle is process-local and shared by all users. A request already admitted may finish after concurrent revocation. Wider authorization policy remains open under M2-02.
 
 ### Password sign-in timing
 
@@ -114,6 +114,31 @@ git diff --check
 ```
 
 These commands passed. The doc-test command found zero doctests. Cargo audit, deny, and vet were unavailable locally. Hosted CI was outside this run.
+
+### HTTPS login rate limiting
+
+Migration `0009_login_rate_limit` adds persistent global and username-bucket budgets. HTTPS sign-in reserves from both atomically before verifying a password. The upgrade fixture exercised a database migrated through 0008, then applied 0009 and replayed the migration command. The pinned database retained the budget rows after a restart. There were no new dependencies or lockfile changes. [Limits and deployment scope](../docs/specs/web-foundations.md#https-login-rate-limits)
+
+The fixture used the digest-verified patched SurrealDB 4.0.1 and Rust 1.100.0 in a network-disabled Linux ARM64 container. Six simultaneous attempts for one username across two reference app instances produced five password denials and one non-cacheable `429` with `Retry-After: 12`. The prior binary admitted two attempts and returned four process-local denials. The updated binary retained the limit after both processes exited, admitted a different username, and refilled the exhausted bucket. A newly generated app on a separate database passed the same checks. Seeding an exhausted global budget denied a fresh username. Missing migration and denied bucket creation both returned `503` without a session cookie. Denied creation left the global timestamp unchanged. Independent static review found no blocking issues after the runtime correction to the transaction's result index.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-reference-app --features surrealdb --locked --offline -j 2
+cargo test --workspace --features mira-reference-app/totp,mira-reference-app/acme --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo build --locked --offline -p mira-reference-app -p mira-cli --features mira-reference-app/totp -j 2
+python3 -B examples/reference-app/tests/login_rate_limit.py /path/to/app-binary
+python3 -B examples/reference-app/tests/session_http.py
+python3 -B examples/reference-app/tests/admin_http.py
+python3 -B crates/mira/tests/proxy.py /path/to/app-binary --auth
+python3 -B crates/mira/tests/acme_pebble_auth.py /path/to/pebble /path/to/pebble-challtestsrv /path/to/surreal
+git diff --check
+```
+
+The generated app resolved its lockfile with `cargo generate-lockfile --offline` and built with `cargo build --locked --offline --features totp -j 2`. The live rate-limit regression used supplied-certificate HTTPS. The existing session and ownership checks passed on loopback and supplied-certificate HTTPS. The admin flow passed over supplied-certificate HTTPS, a trusted TLS-terminating proxy, and a live certificate issued by digest-verified Pebble v2.10.3 to a generated app. The ACME/TOTP workspace profile passed local Clippy and tests. Hosted CI and public staging were outside this verification. Cargo audit, deny, and vet were unavailable locally.
 
 ## M2 minimal app scaffold
 
@@ -520,3 +545,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 ACME authentication | [Pebble HTTP-01, Secure cookies, and admin denial paths](#m2-acme-authentication) | Generated app obtained a certificate and completed the admin flow in the same process |
 | 2026-12-05 | M2-06 shutdown across server modes | [Signal, proxy trust, and Pebble verification](#m2-graceful-shutdown) | All four modes drained requests and enforced the deadline |
 | 2026-12-05 | M2-02 password sign-in timing | [Argon2 fallback and denial-path verification](#password-sign-in-timing) | Verified default-cost mitigation. Production rate limiting and wider policy remain open |
+| 2026-12-06 | M2-02 HTTPS login limits | [Shared budgets, rollback, and restart verification](#https-login-rate-limiting) | Reference and generated apps passed. Wider authorization policy remains open |

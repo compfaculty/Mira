@@ -17,7 +17,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId};
 
-use crate::database::{self, HttpError, UNAVAILABLE};
+use crate::{
+    database::{self, HttpError, UNAVAILABLE},
+    login_limit,
+};
 
 pub(super) const UNAUTHORIZED: HttpError = (StatusCode::UNAUTHORIZED, "authentication required");
 pub(super) type SessionResponse = (StatusCode, [(header::HeaderName, HeaderValue); 1]);
@@ -262,7 +265,7 @@ async fn validate_request(
 async fn login(
     State(state): State<LoginState>,
     Json(input): Json<Credentials>,
-) -> Result<SessionResponse, HttpError> {
+) -> Result<Response, HttpError> {
     if input.username.is_empty()
         || input.username.len() > 64
         || !input.username.bytes().all(|byte| {
@@ -273,7 +276,21 @@ async fn login(
     {
         return Err(UNAUTHORIZED);
     }
-    state.limit_password_attempt()?;
+    let _permit = match state.cookies {
+        SessionCookies::Loopback => {
+            state.limit_password_attempt()?;
+            None
+        }
+        SessionCookies::Https => {
+            let Ok(permit) = login_limit::IN_FLIGHT.try_acquire() else {
+                return Ok(login_throttled());
+            };
+            if !login_limit::reserve(&state.db, &input.username).await? {
+                return Ok(login_throttled());
+            }
+            Some(permit)
+        }
+    };
 
     let mut response = database::request(
         state
@@ -307,11 +324,21 @@ async fn login(
     .check()
     .map_err(|_| UNAVAILABLE)?;
 
-    match response.take(ISSUE_DECISION).map_err(|_| UNAVAILABLE)? {
+    let issued = match response.take(ISSUE_DECISION).map_err(|_| UNAVAILABLE)? {
         Some(true) => state.cookies.issue(StatusCode::ACCEPTED, &token, 300),
         Some(false) => state.cookies.issue(StatusCode::NO_CONTENT, &token, 1800),
         None => Err(UNAUTHORIZED),
-    }
+    }?;
+    Ok(issued.into_response())
+}
+
+fn login_throttled() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, login_limit::RETRY_AFTER)],
+        "try again shortly",
+    )
+        .into_response()
 }
 
 async fn logout(

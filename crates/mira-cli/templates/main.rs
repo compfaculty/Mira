@@ -9,6 +9,8 @@ mod database;
 #[cfg(feature = "surrealdb")]
 mod items;
 #[cfg(feature = "surrealdb")]
+mod login_limit;
+#[cfg(feature = "surrealdb")]
 mod migrations;
 #[cfg(feature = "surrealdb")]
 mod sessions;

@@ -41,6 +41,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0008_admin_policy",
         include_str!("../migrations/0008_admin_policy.surql"),
     ),
+    (
+        "0009_login_rate_limit",
+        include_str!("../migrations/0009_login_rate_limit.surql"),
+    ),
 ];
 
 pub(super) async fn run() -> io::Result<()> {

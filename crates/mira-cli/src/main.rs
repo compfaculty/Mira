@@ -24,6 +24,7 @@ const PROFILE_FILES: &[(&str, &str)] = &[
     profile_file!("src/admin.rs"),
     profile_file!("src/database.rs"),
     profile_file!("src/items.rs"),
+    profile_file!("src/login_limit.rs"),
     profile_file!("src/migrations.rs"),
     profile_file!("src/sessions.rs"),
     profile_file!("src/totp.rs"),
@@ -35,6 +36,7 @@ const PROFILE_FILES: &[(&str, &str)] = &[
     profile_file!("migrations/0006_recovery_codes.surql"),
     profile_file!("migrations/0007_factor_reset.surql"),
     profile_file!("migrations/0008_admin_policy.surql"),
+    profile_file!("migrations/0009_login_rate_limit.surql"),
 ];
 
 fn main() -> ExitCode {
