@@ -1,6 +1,7 @@
 """Run HTTP-01, renewal, and expiry against disposable Pebble v2.10.3."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import http.client
 import json
 import os
@@ -13,12 +14,22 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
 
 ROOT = Path(__file__).resolve().parents[3]
 HOST = "mira.test"
 NET_ERRORS = (OSError, http.client.HTTPException)
+
+
+@dataclass(frozen=True)
+class Pebble:
+    process: subprocess.Popen
+    directory: str
+    api_ca: Path
+    issuer: Path
+    http_port: int
+    https_port: int
 
 
 def fixture_binary():
@@ -147,26 +158,27 @@ def assert_handshake_closed(port):
         pass
 
 
-def verify_lifecycle(binary, pebble, path, api, issuer, http_port, https_port):
+def verify_lifecycle(binary, ca, path):
+    http_port, https_port = ca.http_port, ca.https_port
     state = path / "state"
     state.mkdir(mode=0o700)
     env = os.environ | {
         "MIRA_FIXTURE_NAME": HOST,
-        "MIRA_FIXTURE_DIRECTORY": f"https://127.0.0.1:{api}/dir",
-        "MIRA_FIXTURE_API_CA": str(path / "api-ca.pem"),
-        "MIRA_FIXTURE_ISSUER": str(issuer),
+        "MIRA_FIXTURE_DIRECTORY": ca.directory,
+        "MIRA_FIXTURE_API_CA": str(ca.api_ca),
+        "MIRA_FIXTURE_ISSUER": str(ca.issuer),
         "MIRA_FIXTURE_HTTP": f"127.0.0.1:{http_port}",
         "MIRA_FIXTURE_HTTPS": f"127.0.0.1:{https_port}",
         "MIRA_FIXTURE_STATE": str(state),
     }
     command = [binary, "--ignored", "--exact", "--nocapture", "server::acme::tests::fixture_server"]
-    ctx = ssl.create_default_context(cafile=issuer)
-    pebble.send_signal(signal.SIGSTOP)
+    ctx = ssl.create_default_context(cafile=ca.issuer)
+    ca.process.send_signal(signal.SIGSTOP)
     with running(command, path, path / "initial.log", env):
         wait_for("challenge-only HTTP", lambda: plain_http(http_port, "/healthz")[0] == 404)
         assert plain_http(http_port, "/.well-known/acme-challenge/unknown")[0] == 404
         assert_handshake_closed(https_port)
-        pebble.send_signal(signal.SIGCONT)
+        ca.process.send_signal(signal.SIGCONT)
         original = wait_for("first verified certificate", lambda: live_certificate(https_port, ctx))
         assert plain_http(http_port, "/healthz?q=1", host="untrusted.test")[:2] == (
             308, f"https://{HOST}/healthz?q=1",
@@ -189,7 +201,7 @@ def verify_lifecycle(binary, pebble, path, api, issuer, http_port, https_port):
         assert (state / "account.json").read_bytes() == account
         with connect(https_port, ctx) as keepalive:
             assert get_health(keepalive) == (200, b"ok")
-            pebble.send_signal(signal.SIGSTOP)
+            ca.process.send_signal(signal.SIGSTOP)
             wait_for(
                 "a failed renewal while the certificate is still valid",
                 lambda: "renewal failed" in log.read_text(),
@@ -204,45 +216,53 @@ def verify_lifecycle(binary, pebble, path, api, issuer, http_port, https_port):
                 assert keepalive.recv(1) == b"", "existing TLS connection remained usable"
             except (ConnectionResetError, ssl.SSLEOFError):
                 pass
-        pebble.send_signal(signal.SIGCONT)
+        ca.process.send_signal(signal.SIGCONT)
         recovered = wait_for("issuance after expiry", lambda: live_certificate(https_port, ctx), seconds=25)
         assert recovered[0] not in (original[0], renewed[0]) and recovered[1] > renewed[1]
         assert plain_http(http_port, "/healthz")[0] == 308
+
+
+@contextmanager
+def pebble_fixture(pebble, dns_fixture, path, *, validity):
+    write_api_certificate(path)
+    api, mgmt, dns, http_port, https_port = reserve_ports()
+    config = path / "pebble.json"
+    config.write_text(json.dumps({"pebble": {
+        "listenAddress": f"127.0.0.1:{api}", "managementListenAddress": f"127.0.0.1:{mgmt}",
+        "certificate": str(path / "api.pem"), "privateKey": str(path / "api.key"),
+        "httpPort": http_port, "tlsPort": https_port, "retryAfter": {"authz": 1, "order": 1},
+        "profiles": {"default": {"description": "Mira fixture", "validityPeriod": validity}},
+    }}))
+    dns_command = [
+        dns_fixture, "-dnsserver", f"127.0.0.1:{dns}", "-defaultIPv6", "",
+        "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "", "-management", "",
+    ]
+    ca_env = os.environ.copy()
+    ca_env.pop("PEBBLE_VA_ALWAYS_VALID", None)
+    ca_env.update(PEBBLE_VA_NOSLEEP="1", PEBBLE_WFE_NONCEREJECT="0", PEBBLE_AUTHZREUSE="0")
+    ca_command = [pebble, "-config", config, "-dnsserver", f"127.0.0.1:{dns}"]
+    with running(dns_command, path, path / "dns.log"), running(
+        ca_command, path, path / "pebble.log", ca_env,
+    ) as process:
+        api_ca = path / "api-ca.pem"
+        api_ctx = ssl.create_default_context(cafile=api_ca)
+        client = build_opener(ProxyHandler({}), HTTPSHandler(context=api_ctx))
+
+        def fetch_issuer():
+            with client.open(f"https://127.0.0.1:{mgmt}/roots/0", timeout=0.8) as response:
+                return response.read()
+
+        issuer = path / "issuer.pem"
+        issuer.write_bytes(wait_for("Pebble's root certificate", fetch_issuer))
+        yield Pebble(process, f"https://127.0.0.1:{api}/dir", api_ca, issuer, http_port, https_port)
 
 
 def main(pebble, dns_fixture):
     binary = fixture_binary()
     with tempfile.TemporaryDirectory(prefix="mira-acme-pebble-") as directory:
         path = Path(directory)
-        write_api_certificate(path)
-        api, mgmt, dns, http_port, https_port = reserve_ports()
-        config = path / "pebble.json"
-        config.write_text(json.dumps({"pebble": {
-            "listenAddress": f"127.0.0.1:{api}", "managementListenAddress": f"127.0.0.1:{mgmt}",
-            "certificate": str(path / "api.pem"), "privateKey": str(path / "api.key"),
-            "httpPort": http_port, "tlsPort": https_port, "retryAfter": {"authz": 1, "order": 1},
-            "profiles": {"default": {"description": "Mira fixture", "validityPeriod": 36}},
-        }}))
-        dns_command = [
-            dns_fixture, "-dnsserver", f"127.0.0.1:{dns}", "-defaultIPv6", "",
-            "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "", "-management", "",
-        ]
-        ca_env = os.environ.copy()
-        ca_env.pop("PEBBLE_VA_ALWAYS_VALID", None)
-        ca_env.update(PEBBLE_VA_NOSLEEP="1", PEBBLE_WFE_NONCEREJECT="0", PEBBLE_AUTHZREUSE="0")
-        ca_command = [pebble, "-config", config, "-dnsserver", f"127.0.0.1:{dns}"]
-        with running(dns_command, path, path / "dns.log"), running(
-            ca_command, path, path / "pebble.log", ca_env,
-        ) as ca:
-            api_ctx = ssl.create_default_context(cafile=path / "api-ca.pem")
-
-            def fetch_issuer():
-                with urlopen(f"https://127.0.0.1:{mgmt}/roots/0", context=api_ctx, timeout=0.8) as response:
-                    return response.read()
-
-            issuer = path / "issuer.pem"
-            issuer.write_bytes(wait_for("Pebble's root certificate", fetch_issuer))
-            verify_lifecycle(binary, ca, path, api, issuer, http_port, https_port)
+        with pebble_fixture(pebble, dns_fixture, path, validity=36) as ca:
+            verify_lifecycle(binary, ca, path)
     print("Pebble HTTP-01 issuance, cached restart, renewal, outage, expiry, and recovery passed")
 
 

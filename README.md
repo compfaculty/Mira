@@ -235,6 +235,15 @@ Run the ACME auth regression with a generated binary built with `--features totp
 python3 -B crates/mira/tests/acme_auth.py /path/to/app-binary
 ```
 
+To test live issuance and sign-in in the same generated process, run the following in an isolated Linux environment with loopback available and external network access disabled. Use the pinned Rust toolchain with cached Cargo dependencies, OpenSSL, the Pebble v2.10.3 binaries, and the verified SurrealDB 4.0.1 binary. The fixture starts its own database on `127.0.0.1:8000`, which must be free.
+
+```sh
+python3 -B crates/mira/tests/acme_pebble_auth.py \
+  /path/to/pebble /path/to/pebble-challtestsrv /path/to/surreal
+```
+
+The test uses a temporary build configured for the loopback Pebble directory and its API trust root. It starts with empty ACME state, verifies the issued leaf over TLS, and checks Secure session cookies and admin access before and after second-factor verification.
+
 ## Development
 
 CI checks formatting, runs Clippy with warnings denied, and runs locked workspace tests on Ubuntu. Run the same checks locally.

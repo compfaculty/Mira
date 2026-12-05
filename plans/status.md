@@ -395,6 +395,14 @@ git diff --check
 
 The standalone Cargo commands ran in the generated project. All seven generated-app unit tests passed, as did the scaffold smoke test and all 24 supplied-certificate startup denials.
 
+A follow-up ran a freshly generated `scaffold-auth` from empty ACME state in a network-disabled Linux ARM64 container with digest-verified Pebble v2.10.3 and SurrealDB 4.0.1. A disposable source copy configured the loopback Pebble directory and its API trust root. Pebble performed three HTTP-01 checks against the app's listener and marked the authorization valid. The same app process saved the issued certificate and served the matching leaf over verified TLS. The plaintext listener returned 404 before issuance and a canonical 308 afterward, with no session cookie even when replaying a completed admin cookie. The HTTPS regression confirmed Secure session cookies, 401 for password-only and pending sessions on GET and HEAD `/admin`, and 204 after completed TOTP or recovery for a current administrator. [Pebble release](https://github.com/letsencrypt/pebble/releases/tag/v2.10.3)
+
+The repeatable integration now provisions its own database, builds the scaffold and CA configuration in a temporary directory, and asserts issuance and the admin boundary while the same process stays running. The command passed in the network-disabled Linux ARM64 container with inherited proxy settings and Pebble's forced-validation flag supplied to exercise fixture isolation. The refactored Pebble lifecycle fixture also passed on ARM64 macOS. Independent review covered the fixture's trust inputs, process boundaries, and assertions. Formatting, Python syntax, and diff checks passed.
+
+```sh
+python3 -B crates/mira/tests/acme_pebble_auth.py /path/to/pebble /path/to/pebble-challtestsrv /path/to/surreal
+```
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -433,4 +441,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 scaffold authentication | [First-admin enrollment and completed-sign-in enforcement](#m2-scaffold-authentication) | Loopback scaffold integration verified |
 | 2026-12-05 | M2-05 HTTPS authentication | [Secure cookies, direct TLS, and admin denial paths](#m2-https-authentication) | Generated admin flow verified over supplied-certificate HTTPS |
 | 2026-12-05 | M2-05 reverse-proxy authentication | [Secure cookies, peer trust, and admin denial paths](#m2-reverse-proxy-authentication) | Generated admin flow verified through a TLS-terminating proxy |
-| 2026-12-05 | M2-05 ACME authentication | [Secure cookies, HTTP isolation, and admin denial paths](#m2-acme-authentication) | Generated admin flow verified with a valid cached ACME certificate |
+| 2026-12-05 | M2-05 ACME authentication | [Pebble HTTP-01, Secure cookies, and admin denial paths](#m2-acme-authentication) | Generated app obtained a certificate and completed the admin flow in the same process |

@@ -61,6 +61,21 @@ def verify_admin(https_port, http_port, ca):
             verify(lambda cookie: assert_http_boundary(http_port, 308, cookie))
 
 
+def app_environment(state, ca, http_port, https_port):
+    other_modes = (*SETTINGS, "MIRA_PROXY_BIND", "MIRA_PUBLIC_ORIGIN", "MIRA_TRUSTED_PROXIES")
+    env = {k: v for k, v in os.environ.items() if k not in other_modes and not k.startswith("MIRA_ACME_")}
+    env.update(
+        MIRA_HTTP_MODE="acme",
+        MIRA_ACME_ACCEPT_TOS="1",
+        MIRA_TLS_SERVER_NAME=HOST.upper(),
+        MIRA_TLS_CA=str(ca),
+        MIRA_ACME_STATE_DIR=str(state),
+        MIRA_ACME_HTTP_BIND=f"127.0.0.1:{http_port}",
+        MIRA_HTTPS_BIND=f"127.0.0.1:{https_port}",
+    )
+    return env
+
+
 def main(binary):
     with tempfile.TemporaryDirectory(prefix="mira-acme-auth-") as directory:
         path = Path(directory)
@@ -72,16 +87,7 @@ def main(binary):
             plain.bind(("127.0.0.1", 0))
             tls.bind(("127.0.0.1", 0))
             http_port, https_port = plain.getsockname()[1], tls.getsockname()[1]
-        env = {k: v for k, v in os.environ.items() if k not in SETTINGS and not k.startswith("MIRA_ACME_")}
-        env.update(
-            MIRA_HTTP_MODE="acme",
-            MIRA_ACME_ACCEPT_TOS="1",
-            MIRA_TLS_SERVER_NAME=HOST.upper(),
-            MIRA_TLS_CA=str(ca),
-            MIRA_ACME_STATE_DIR=str(state),
-            MIRA_ACME_HTTP_BIND=f"127.0.0.1:{http_port}",
-            MIRA_HTTPS_BIND=f"127.0.0.1:{https_port}",
-        )
+        env = app_environment(state, ca, http_port, https_port)
         with running([binary], path, path / "cold.log", env) as app:
             def cold_http():
                 assert app.poll() is None, f"ACME app exited with {app.returncode}"
