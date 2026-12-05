@@ -16,6 +16,7 @@ use axum::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId};
+use tokio::sync::SemaphorePermit;
 
 use crate::{
     database::{self, HttpError, UNAVAILABLE},
@@ -130,14 +131,51 @@ pub(super) struct LoginState {
 }
 
 impl LoginState {
-    pub(super) fn limit_password_attempt(&self) -> Result<(), HttpError> {
+    pub(super) async fn limit_password_attempt(
+        &self,
+        username: &str,
+    ) -> Result<Option<SemaphorePermit<'static>>, PasswordAttemptError> {
+        if matches!(self.cookies, SessionCookies::Https) {
+            let permit = login_limit::IN_FLIGHT
+                .try_acquire()
+                .map_err(|_| PasswordAttemptError::Throttled)?;
+            if !login_limit::reserve(&self.db, username).await? {
+                return Err(PasswordAttemptError::Throttled);
+            }
+            return Ok(Some(permit));
+        }
         let mut next = self.next_attempt.lock().map_err(|_| UNAVAILABLE)?;
         let now = Instant::now();
         if now < *next {
-            return Err((StatusCode::TOO_MANY_REQUESTS, "try again shortly"));
+            return Err((StatusCode::TOO_MANY_REQUESTS, "try again shortly").into());
         }
         *next = now + Duration::from_secs(1);
-        Ok(())
+        Ok(None)
+    }
+}
+
+pub(super) enum PasswordAttemptError {
+    Http(HttpError),
+    Throttled,
+}
+
+impl From<HttpError> for PasswordAttemptError {
+    fn from(error: HttpError) -> Self {
+        Self::Http(error)
+    }
+}
+
+impl IntoResponse for PasswordAttemptError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Http(error) => error.into_response(),
+            Self::Throttled => (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, login_limit::RETRY_AFTER)],
+                "try again shortly",
+            )
+                .into_response(),
+        }
     }
 }
 
@@ -265,7 +303,7 @@ async fn validate_request(
 async fn login(
     State(state): State<LoginState>,
     Json(input): Json<Credentials>,
-) -> Result<Response, HttpError> {
+) -> Result<SessionResponse, PasswordAttemptError> {
     if input.username.is_empty()
         || input.username.len() > 64
         || !input.username.bytes().all(|byte| {
@@ -274,23 +312,9 @@ async fn login(
         || input.password.is_empty()
         || input.password.len() > 256
     {
-        return Err(UNAUTHORIZED);
+        return Err(UNAUTHORIZED.into());
     }
-    let _permit = match state.cookies {
-        SessionCookies::Loopback => {
-            state.limit_password_attempt()?;
-            None
-        }
-        SessionCookies::Https => {
-            let Ok(permit) = login_limit::IN_FLIGHT.try_acquire() else {
-                return Ok(login_throttled());
-            };
-            if !login_limit::reserve(&state.db, &input.username).await? {
-                return Ok(login_throttled());
-            }
-            Some(permit)
-        }
-    };
+    let _permit = state.limit_password_attempt(&input.username).await?;
 
     let mut response = database::request(
         state
@@ -328,17 +352,8 @@ async fn login(
         Some(true) => state.cookies.issue(StatusCode::ACCEPTED, &token, 300),
         Some(false) => state.cookies.issue(StatusCode::NO_CONTENT, &token, 1800),
         None => Err(UNAUTHORIZED),
-    }?;
-    Ok(issued.into_response())
-}
-
-fn login_throttled() -> Response {
-    (
-        StatusCode::TOO_MANY_REQUESTS,
-        [(header::RETRY_AFTER, login_limit::RETRY_AFTER)],
-        "try again shortly",
-    )
-        .into_response()
+    };
+    Ok(issued?)
 }
 
 async fn logout(
@@ -446,6 +461,14 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[test]
+    fn https_throttle_response_has_retry_after_and_no_cookie() {
+        let response = PasswordAttemptError::Throttled.into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "12");
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+    }
 
     #[tokio::test]
     async fn proxy_policy_requires_verified_transport_metadata() {

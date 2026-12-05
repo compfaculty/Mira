@@ -15,7 +15,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     database::{self, HttpError, UNAVAILABLE},
-    sessions::{self, LoginState, SessionAccess, SessionResponse, UNAUTHORIZED},
+    sessions::{
+        self, LoginState, PasswordAttemptError, SessionAccess, SessionResponse, UNAUTHORIZED,
+    },
 };
 
 const NO_ENROLLMENT: HttpError = (
@@ -214,31 +216,52 @@ pub(super) struct Setup {
     qr_svg: String,
 }
 
-pub(super) async fn start(
-    State(state): State<LoginState>,
-    headers: HeaderMap,
-    Json(input): Json<StartInput>,
-) -> Result<(StatusCode, Json<Setup>), HttpError> {
-    let enrollment = Enrollment::authenticate(&state, &headers).await?;
-    if input.password.is_empty() || input.password.len() > 256 {
-        return Err(UNAUTHORIZED);
-    }
-    state.limit_password_attempt()?;
+async fn verify_account_password(
+    state: &LoginState,
+    owner: &RecordId,
+    password: String,
+) -> Result<String, PasswordAttemptError> {
+    let mut identity = database::request(
+        state
+            .db
+            .query("SELECT VALUE username FROM ONLY $owner")
+            .bind(("owner", owner.clone())),
+    )
+    .await?;
+    // Use the stored username so all password routes charge the same bucket.
+    let username: String = identity
+        .take::<Option<String>>(0)
+        .map_err(|_| UNAVAILABLE)?
+        .ok_or(UNAUTHORIZED)?;
+    let _permit = state.limit_password_attempt(&username).await?;
     let mut response = database::request(
         state
             .db
             .query(
-                "SELECT VALUE username FROM mira_user WHERE id = $owner
-         AND crypto::argon2::compare(password_hash, $password) LIMIT 1",
+                "SELECT VALUE crypto::argon2::compare(password_hash, $password)
+                 FROM ONLY $owner WHERE username = $username",
             )
-            .bind(("owner", enrollment.owner.clone()))
-            .bind(("password", input.password)),
+            .bind(("owner", owner.clone()))
+            .bind(("username", username.clone()))
+            .bind(("password", password)),
     )
-    .await?
-    .check()
-    .map_err(|_| UNAVAILABLE)?;
-    let usernames: Vec<String> = response.take(0).map_err(|_| UNAVAILABLE)?;
-    let username = usernames.into_iter().next().ok_or(UNAUTHORIZED)?;
+    .await?;
+    if response.take::<Option<bool>>(0).map_err(|_| UNAVAILABLE)? != Some(true) {
+        return Err(UNAUTHORIZED.into());
+    }
+    Ok(username)
+}
+
+pub(super) async fn start(
+    State(state): State<LoginState>,
+    headers: HeaderMap,
+    Json(input): Json<StartInput>,
+) -> Result<(StatusCode, Json<Setup>), PasswordAttemptError> {
+    let enrollment = Enrollment::authenticate(&state, &headers).await?;
+    if input.password.is_empty() || input.password.len() > 256 {
+        return Err(UNAUTHORIZED.into());
+    }
+    let username = verify_account_password(&state, &enrollment.owner, input.password).await?;
 
     let mut secret = Zeroizing::new([0u8; SECRET_BYTES]);
     aws_lc_rs::rand::fill(secret.as_mut()).map_err(|_| UNAVAILABLE)?;
@@ -273,7 +296,7 @@ pub(super) async fn start(
         .map_err(|_| UNAVAILABLE)?
         != Some(true)
     {
-        return Err(NO_ENROLLMENT);
+        return Err(NO_ENROLLMENT.into());
     }
     Ok((
         StatusCode::CREATED,
@@ -570,38 +593,36 @@ pub(super) async fn reset(
     State(state): State<LoginState>,
     headers: HeaderMap,
     Json(input): Json<ResetInput>,
-) -> Result<SessionResponse, HttpError> {
+) -> Result<SessionResponse, PasswordAttemptError> {
     let recovery_code = input.recovery_code.map(Zeroizing::new);
     let token_hash = state
         .cookies
         .digest_from_headers(&headers)?
         .ok_or(UNAUTHORIZED)?;
     if input.password.is_empty() || input.password.len() > 256 {
-        return Err(UNAUTHORIZED);
+        return Err(UNAUTHORIZED.into());
     }
     let code = match (input.totp_code, recovery_code) {
         (Some(code), None) => ResetCode::Totp(code),
         (None, Some(code)) => ResetCode::Recovery(code),
-        _ => return Err((StatusCode::BAD_REQUEST, "provide one second-factor code")),
+        _ => return Err((StatusCode::BAD_REQUEST, "provide one second-factor code").into()),
     };
-    state.limit_password_attempt()?;
     let mut response = database::request(
         state
             .db
             .query(
                 "SELECT owner, totp_enrollment_id, pending_attempts FROM mira_session
                  WHERE token_hash = $token_hash AND expires_at > time::now()
-                    AND totp_enrollment_id != NONE AND owner.id != NONE
-                    AND crypto::argon2::compare(owner.password_hash, $password) LIMIT 1",
+                    AND totp_enrollment_id != NONE AND owner.id != NONE LIMIT 1",
             )
-            .bind(("token_hash", token_hash.clone()))
-            .bind(("password", input.password)),
+            .bind(("token_hash", token_hash.clone())),
     )
     .await?
     .check()
     .map_err(|_| UNAVAILABLE)?;
     let sessions: Vec<ResetSession> = response.take(0).map_err(|_| UNAVAILABLE)?;
     let session = sessions.into_iter().next().ok_or(UNAUTHORIZED)?;
+    verify_account_password(&state, &session.owner, input.password).await?;
     if session.pending_attempts.is_some() {
         reserve_login_attempt(&state, &token_hash).await?;
     }
@@ -634,9 +655,9 @@ pub(super) async fn reset(
         .map_err(|_| UNAVAILABLE)?
         != Some(true)
     {
-        return Err(invalid);
+        return Err(invalid.into());
     }
-    state.cookies.clear()
+    Ok(state.cookies.clear()?)
 }
 
 fn accepted_step(

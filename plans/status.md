@@ -9,7 +9,7 @@ Last updated: 2026-12-06.
 - Milestone M0: research delivered and baseline gate closed. See the [baseline report](../docs/research/baseline-report.md), [dependency inventory](../docs/research/dependency-inventory.md), [Infinity report](../docs/research/infinity-report.md), and [risk register](../docs/research/risk-register.md).
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
 - Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
-- M2-02 added session authentication, owner-based CRUD authorization, a default-cost Argon2 fallback for unknown logins, and durable HTTPS login rate limits. [Verification](#m2-reference-sessions-and-authorization)
+- M2-02 added session authentication, owner-based CRUD authorization, a default-cost Argon2 fallback for unknown logins, and shared HTTPS password budgets for sign-in, enrollment, and factor reset. [Verification](#https-login-rate-limiting)
 - M2-03 delivered an offline-capable CLI scaffold for a minimal loopback app. [Verification](#m2-minimal-app-scaffold)
 - M2-04 added supplied-certificate HTTPS to the scaffold and default reference app. [Verification](#m2-supplied-certificate-https)
 - M2-04 added an opt-in Let's Encrypt staging profile with locally verified HTTP-01 and renewal. [Verification](#m2-acme-http-01)
@@ -139,6 +139,29 @@ git diff --check
 ```
 
 The generated app resolved its lockfile with `cargo generate-lockfile --offline` and built with `cargo build --locked --offline --features totp -j 2`. The live rate-limit regression used supplied-certificate HTTPS. The existing session and ownership checks passed on loopback and supplied-certificate HTTPS. The admin flow passed over supplied-certificate HTTPS, a trusted TLS-terminating proxy, and a live certificate issued by digest-verified Pebble v2.10.3 to a generated app. The ACME/TOTP workspace profile passed local Clippy and tests. Hosted CI and public staging were outside this verification. Cargo audit, deny, and vet were unavailable locally.
+
+#### Shared HTTPS password budgets for enrollment and reset
+
+The regression failed against the prior binary when Alice's first reset password check received a process-local 429 immediately after enrollment. With the update, Alice used five admissions across sign-in, enrollment, and invalid reset passwords. Further password checks on all three routes returned 429 with `Retry-After: 12`, `Cache-Control: no-store`, and no session cookie. Bob and an unknown username received independent admissions. The denied reset left the pending session and recovery code usable. The same regression passed in a newly generated TOTP app.
+
+The digest-verified patched SurrealDB 4.0.1 ran in a network-disabled Linux ARM64 container. Migration 0009 applied to a fresh database and upgraded a database with migrations 0001 through 0008. Replaying migration preserved the existing global timestamp. The database reported select, create, and update permissions scoped to `mira_service:reference` and `FOR delete NONE`. Missing migration and denied bucket creation yielded non-cacheable 503 responses with no new session. Failed bucket creation rolled back the global update. Removing the global record with active sessions also yielded 503 on enrollment and reset without changing factor state. The concurrent sign-in regression admitted five attempts and denied the sixth, then checked that the limit persisted across app restarts and refilled. Persisted rows survived a separate database restart.
+
+The session, TOTP, and admin HTTP suites passed over supplied-certificate HTTPS on fresh and upgraded databases and over loopback HTTP on a fresh database. Independent static review found no blocking issues in session identity, reservation retries, or migration permissions. The Rust tests exercised stable bucket selection, response format, an uninitialized SDK client, typed transaction conflict retry and exhaustion, and unexpected errors.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-reference-app --features surrealdb --locked --offline -j 2
+cargo test --workspace --features mira-reference-app/totp,mira-reference-app/acme --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo build --locked --offline -p mira-cli -p mira-reference-app --features totp -j 2
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+git diff --check
+```
+
+The scaffold smoke passed with loopback socket access after the default sandbox denied the health check. The doc-test command found zero doctests. The workspace's manually invoked shutdown and Pebble fixtures remained ignored in the Rust test commands. Cargo audit, deny, and vet were unavailable locally. The workspace manifests and lockfile did not change.
 
 ## M2 minimal app scaffold
 
@@ -546,3 +569,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-06 shutdown across server modes | [Signal, proxy trust, and Pebble verification](#m2-graceful-shutdown) | All four modes drained requests and enforced the deadline |
 | 2026-12-05 | M2-02 password sign-in timing | [Argon2 fallback and denial-path verification](#password-sign-in-timing) | Verified default-cost mitigation. Production rate limiting and wider policy remain open |
 | 2026-12-06 | M2-02 HTTPS login limits | [Shared budgets, rollback, and restart verification](#https-login-rate-limiting) | Reference and generated apps passed. Wider authorization policy remains open |
+| 2026-12-06 | M2-02 HTTPS enrollment and reset limits | [Shared password budgets and verification](#shared-https-password-budgets-for-enrollment-and-reset) | Reference and generated apps passed the cross-route regression. Wider authorization policy remains open |

@@ -69,7 +69,9 @@ def main(cli):
         assert Path(manifest["dependencies"]["mira"]["path"]) == ROOT / "crates/mira"
         assert "totp" in manifest["features"]
         reference = ROOT / "examples/reference-app"
-        for relative in ("src/admin.rs", "src/sessions.rs", "src/totp.rs", "src/migrations.rs"):
+        for relative in (
+            "src/admin.rs", "src/login_limit.rs", "src/sessions.rs", "src/totp.rs", "src/migrations.rs",
+        ):
             assert (project / relative).read_bytes() == (reference / relative).read_bytes()
         migrations = sorted((reference / "migrations").glob("*.surql"))
         assert sorted(path.name for path in (project / "migrations").glob("*.surql")) == [

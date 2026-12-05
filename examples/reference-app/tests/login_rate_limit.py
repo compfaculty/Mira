@@ -69,6 +69,7 @@ def verify(binary, path, env, tls, *, mode):
         if mode == "unavailable":
             status, headers = login(first, "alice", alice_password)
             assert status == 503, status
+            assert headers["Cache-Control"] == "no-store"
             assert headers.get("Set-Cookie") is None
             return
 

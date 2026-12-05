@@ -6,11 +6,12 @@ import hashlib
 import hmac
 import json
 import os
+import sys
 from threading import Barrier
 import time
 from xml.etree import ElementTree
 
-from session_http import login, request, session_cookie
+from session_http import HTTPS, login, password_request, request, session_cookie
 
 
 START = "/totp/enroll"
@@ -21,11 +22,7 @@ RESET = "/totp/reset"
 
 
 def start(cookie, password):
-    for attempt in range(3):
-        result = request("POST", START, payload={"password": password}, cookie=cookie)
-        if result[0] != 429 or attempt == 2:
-            return result
-        time.sleep(1.1)
+    return password_request(START, payload={"password": password}, cookie=cookie)
 
 
 def setup(cookie, password):
@@ -93,14 +90,7 @@ def recover(cookie, code, **kwargs):
 
 
 def reset(cookie, password, method, code, **kwargs):
-    for attempt in range(3):
-        response = request(
-            "POST", RESET, cookie=cookie,
-            payload={"password": password, method: code}, **kwargs,
-        )
-        if response[0] != 429 or attempt == 2:
-            return response
-        time.sleep(1.1)
+    return password_request(RESET, cookie=cookie, payload={"password": password, method: code}, **kwargs)
 
 
 def check_recovery(alice_password, bob_password, codes):
@@ -230,6 +220,61 @@ def check_sign_in(password, old_cookie, other_cookie, enrolled, used_code, used_
     assert verify_code(pending, valid)[0] == 401
 
 
+def verify_password_buckets():
+    """Use fresh HTTPS fixture accounts to check one shared password budget."""
+    assert HTTPS
+    alice_password = os.environ["MIRA_TEST_ALICE_PASSWORD"]
+    bob_password = os.environ["MIRA_TEST_BOB_PASSWORD"]
+    alice_credentials = {"username": "alice", "password": alice_password}
+    response = request("POST", "/login", payload=alice_credentials)
+    assert response[0] == 204, response[0]
+    alice = session_cookie(response[1], 1800)
+    response = request("POST", START, cookie=alice, payload={"password": alice_password})
+    assert response[0] == 201, response[0]
+    enrolled = json.loads(response[2])
+    valid, _ = codes(enrolled)
+    recovery = recovery_codes(confirm_response(alice, enrolled, valid))[0]
+
+    response = request("POST", "/login", payload=alice_credentials)
+    assert response[0] == 202, response[0]
+    pending = session_cookie(response[1], 300)
+    wrong = {"password": "wrong synthetic password", "recovery_code": recovery}
+    for _ in range(2):
+        response = request("POST", RESET, cookie=pending, payload=wrong)
+        assert response[0] == 401, response[0]
+        assert response[1].get("Set-Cookie") is None
+
+    for path, payload in (
+        (RESET, {"password": alice_password, "recovery_code": recovery}),
+        ("/login", alice_credentials),
+    ):
+        status, headers, _ = request("POST", path, cookie=pending, payload=payload)
+        assert status == 429, (path, status)
+        assert headers["Retry-After"] == "12"
+        assert headers["Cache-Control"] == "no-store"
+        assert headers.get("Set-Cookie") is None
+
+    # The denied reset left both the pending session and recovery code usable.
+    response = recover(pending, recovery)
+    assert response[0] == 204, response[0]
+    alice = session_cookie(response[1], 1800)
+    status, headers, _ = request("POST", START, cookie=alice, payload={"password": alice_password})
+    assert status == 429, status
+    assert headers["Retry-After"] == "12"
+    assert headers["Cache-Control"] == "no-store"
+    assert headers.get("Set-Cookie") is None
+    response = request("POST", "/login", payload={"username": "bob", "password": bob_password})
+    assert response[0] == 204, response[0]
+    bob = session_cookie(response[1], 1800)
+    response = request("POST", START, cookie=bob, payload={"password": bob_password})
+    assert response[0] == 201, response[0]
+    response = request(
+        "POST", "/login", payload={"username": "absent-totp-fixture-user", "password": "invalid"},
+    )
+    assert response[0] == 401, response[0]
+    print("HTTPS login, enrollment, and reset share a per-username password budget")
+
+
 def verify():
     alice_password = os.environ["MIRA_TEST_ALICE_PASSWORD"]
     bob_password = os.environ["MIRA_TEST_BOB_PASSWORD"]
@@ -282,4 +327,7 @@ def verify():
 
 
 if __name__ == "__main__":
-    verify()
+    if sys.argv[1:] == ["--password-buckets"]:
+        verify_password_buckets()
+    else:
+        verify()

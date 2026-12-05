@@ -43,14 +43,16 @@ def session_cookie(headers, max_age):
     return pair
 
 
-def password_attempt(username, password):
+def password_request(path, *, payload, **kwargs):
     for attempt in range(3):
-        response = request(
-            "POST", "/login", payload={"username": username, "password": password}
-        )
+        response = request("POST", path, payload=payload, **kwargs)
         if response[0] != 429 or attempt == 2:
             return response
         time.sleep(int(response[1].get("Retry-After", "1")) + 0.1)
+
+
+def password_attempt(username, password):
+    return password_request("/login", payload={"username": username, "password": password})
 
 
 def login(username, password, *, pending=False):
