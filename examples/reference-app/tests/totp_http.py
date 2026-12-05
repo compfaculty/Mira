@@ -17,6 +17,7 @@ START = "/totp/enroll"
 CONFIRM = "/totp/enroll/confirm"
 VERIFY = "/login/totp"
 RECOVER = "/login/recovery"
+RESET = "/totp/reset"
 
 
 def start(cookie, password):
@@ -91,6 +92,17 @@ def recover(cookie, code, **kwargs):
     return request("POST", RECOVER, cookie=cookie, payload={"code": code}, **kwargs)
 
 
+def reset(cookie, password, method, code, **kwargs):
+    for attempt in range(3):
+        response = request(
+            "POST", RESET, cookie=cookie,
+            payload={"password": password, method: code}, **kwargs,
+        )
+        if response[0] != 429 or attempt == 2:
+            return response
+        time.sleep(1.1)
+
+
 def check_recovery(alice_password, bob_password, codes):
     first, second, *_ = codes
     assert recover(None, first)[0] == 401
@@ -125,8 +137,53 @@ def check_recovery(alice_password, bob_password, codes):
     for _ in range(4):
         assert verify_code(alice, "invalid")[0] == 422
     assert recover(alice, second)[0] == 401
+    assert reset(alice, alice_password, "recovery_code", second)[0] == 401
     alice = login("alice", alice_password, pending=True)
-    assert recover(alice, second)[0] == 204
+    status, headers, _ = recover(alice, second)
+    assert status == 204, status
+    return session_cookie(headers, 1800)
+
+
+def check_reset(alice, alice_password, alice_setup, alice_codes, bob_password, bob_setup, bob_step):
+    spent, _, reset_code, unused, *_ = alice_codes
+    path = "/items/unknown"
+    assert reset(None, alice_password, "recovery_code", reset_code)[0] == 401
+    assert reset(alice, alice_password, "recovery_code", reset_code, origin=None)[0] == 403
+    assert request(
+        "POST", RESET, cookie=alice, payload={
+            "password": alice_password, "recovery_code": reset_code, "totp_code": codes(alice_setup)[0],
+        },
+    )[0] == 400
+    assert reset(alice, "wrong synthetic password", "recovery_code", reset_code)[0] == 401
+    assert reset(alice, alice_password, "recovery_code", spent)[0] == 422
+    assert request("GET", path, cookie=alice)[0] == 404
+    status, headers, _ = reset(alice, alice_password, "recovery_code", reset_code)
+    assert status == 204, status
+    session_cookie(headers, 0)
+    assert request("GET", path, cookie=alice)[0] == 401
+    assert reset(alice, alice_password, "recovery_code", unused)[0] == 401
+
+    alice = login("alice", alice_password)
+    assert verify_code(alice, codes(alice_setup)[0])[0] == 401
+    assert recover(alice, unused)[0] == 401
+    replacement = setup(alice, alice_password)
+    assert replacement["enrollment_id"] != alice_setup["enrollment_id"]
+    old_code, _ = codes(alice_setup)
+    assert confirm(alice, alice_setup, old_code) == 409
+    recovery_codes(confirm_response(alice, replacement, codes(replacement)[0]))
+    alice = login("alice", alice_password, pending=True)
+    assert recover(alice, reset_code)[0] == 422
+    assert recover(alice, unused)[0] == 422
+    assert verify_code(alice, codes(alice_setup)[0])[0] == 422
+
+    bob = login("bob", bob_password, pending=True)
+    assert reset(bob, bob_password, "totp_code", codes(bob_setup, bob_step)[0])[0] == 422
+    valid, _ = codes(bob_setup, max(bob_step + 1, int(time.time()) // 30))
+    status, headers, _ = reset(bob, bob_password, "totp_code", valid)
+    assert status == 204, status
+    session_cookie(headers, 0)
+    assert verify_code(bob, valid)[0] == 401
+    assert request("GET", path, cookie=login("bob", bob_password))[0] == 404
 
 
 def check_sign_in(password, old_cookie, other_cookie, enrolled, used_code, used_step):
@@ -216,10 +273,12 @@ def verify():
     valid, _ = codes(replacement)
     assert confirm(bob, replacement, valid) == 409
     final_setup = setup(bob, bob_password)
-    valid, _ = codes(final_setup)
+    bob_step = int(time.time()) // 30
+    valid, _ = codes(final_setup, bob_step)
     recovery_codes(confirm_response(bob, final_setup, valid))
-    check_recovery(alice_password, bob_password, alice_codes)
-    print("TOTP enrollment, pending-session denial, recovery, and concurrent replay checks passed")
+    alice = check_recovery(alice_password, bob_password, alice_codes)
+    check_reset(alice, alice_password, alice_setup, alice_codes, bob_password, final_setup, bob_step)
+    print("TOTP enrollment, sign-in, recovery, replay protection, and factor reset passed")
 
 
 if __name__ == "__main__":

@@ -111,6 +111,7 @@ pub(super) fn router(
     let app = app
         .route("/login/totp", post(crate::totp::verify_login))
         .route("/login/recovery", post(crate::totp::recover_login))
+        .route("/totp/reset", post(crate::totp::reset))
         .route("/totp/enroll", post(crate::totp::start))
         .route("/totp/enroll/confirm", post(crate::totp::confirm));
     app.layer(DefaultBodyLimit::max(4096))
@@ -225,7 +226,7 @@ pub(super) fn session_response(
 async fn logout(
     State(state): State<LoginState>,
     headers: HeaderMap,
-) -> Result<(StatusCode, [(header::HeaderName, HeaderValue); 1]), HttpError> {
+) -> Result<SessionResponse, HttpError> {
     if let Some(token_hash) = cookie_digest(&headers)? {
         database::request(
             state
@@ -237,10 +238,14 @@ async fn logout(
         .check()
         .map_err(|_| UNAVAILABLE)?;
     }
+    Ok(cleared_session())
+}
+
+pub(super) fn cleared_session() -> SessionResponse {
     let cookie = HeaderValue::from_static(
         "mira_reference_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
     );
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]))
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)])
 }
 
 pub(super) fn cookie_digest(headers: &HeaderMap) -> Result<Option<String>, HttpError> {

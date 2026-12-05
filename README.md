@@ -161,7 +161,7 @@ python3 -B examples/reference-app/tests/session_http.py
 
 ### Enroll an authenticator app
 
-Apply the reference database migrations through 0006, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
+Apply the reference database migrations through 0007, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
 
 ```sh
 cargo run --locked -p mira-reference-app --features totp
@@ -172,7 +172,7 @@ Sign in and send your session cookie and `Origin: http://127.0.0.1:3000` on both
 1. Send `POST /totp/enroll` with a JSON `password` field to verify your password again. The 201 response contains `enrollment_id`, a locally rendered `qr_svg`, and a manual `setup_key`. View the SVG locally and scan it with your authenticator, or enter the setup key. Treat both as credentials. The response uses `Cache-Control: no-store`.
 2. Send `POST /totp/enroll/confirm` with the `enrollment_id` and the six-digit `code` as JSON strings. A valid code activates the factor and returns 200 with a JSON `recovery_codes` array of eight single-use codes. Save them from this one-time, non-cacheable response. The database stores only their hashes. Invalid codes return 422. Pending enrollment expires after five minutes or five confirmation attempts. Start again with your password if it expires or you sign in again.
 
-Activation invalidates the password-only cookie. Sign in again and complete the authenticator challenge with a code from a later time step or a recovery code. Enrollments created before migration 0006 continue to use TOTP. Recovery code generation for existing enrollments requires a future factor-management flow.
+Activation invalidates the password-only cookie. Sign in again and complete the authenticator challenge with a code from a later time step or a recovery code. Enrollments created before migration 0006 continue to use TOTP. Reset and enroll again to get recovery codes for those accounts.
 
 ### Sign in with an authenticator app
 
@@ -183,7 +183,13 @@ Verification accepts the current 30-second step or either adjacent step. Each su
 
 To use a recovery code, send `POST /login/recovery` with the pending cookie, the same loopback Origin header, and a JSON `code` string containing one of the 32-character lowercase hexadecimal codes. Success returns 204 and a rotated session cookie. Invalid or spent codes return 422. Both methods share the five-attempt budget for the pending cookie. The successful transaction deletes the spent hash and records the account and redemption time in the recovery audit table.
 
-Run the enrollment, sign-in, and recovery regression with fresh synthetic `alice` and `bob` accounts using the disposable session test fixture.
+### Reset an authenticator factor
+
+Send `POST /totp/reset` with the current completed or pending session cookie, the same loopback Origin header, and a JSON `password` string plus exactly one of `totp_code` or `recovery_code`. Use a TOTP code from a step newer than the last accepted step or an unused recovery code. A reset from a pending session shares that session's five-attempt budget.
+
+Success returns 204, clears the cookie, and revokes the account's session, authenticator factor, and all remaining recovery codes. Sign in with the password to enroll a new factor and receive new recovery codes. The reset records the account and time in the reset audit table.
+
+Run the enrollment, sign-in, recovery, and reset regression with fresh synthetic `alice` and `bob` accounts using the disposable session test fixture.
 
 ```sh
 python3 -B examples/reference-app/tests/totp_http.py

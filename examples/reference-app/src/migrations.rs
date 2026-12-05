@@ -30,6 +30,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0006_recovery_codes",
         include_str!("../migrations/0006_recovery_codes.surql"),
     ),
+    (
+        "0007_factor_reset",
+        include_str!("../migrations/0007_factor_reset.surql"),
+    ),
 ];
 
 pub(super) async fn run() -> io::Result<()> {

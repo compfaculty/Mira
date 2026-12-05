@@ -17,6 +17,7 @@ Last updated: 2026-12-05.
 - M2-05 added QR-based authenticator enrollment and TOTP confirmation to the loopback reference app. [Verification](#m2-authenticator-enrollment)
 - M2-05 requires an authenticator code at sign-in for enrolled users in the loopback reference app. [Verification](#m2-authenticator-sign-in)
 - M2-05 issues single-use recovery codes at authenticator enrollment and accepts them during pending sign-in. [Verification](#m2-recovery-codes)
+- M2-05 resets the authenticator factor after fresh password and second-factor verification. [Verification](#m2-factor-reset)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -233,6 +234,30 @@ git diff --check
 
 Dependency manifests and the lockfile are unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice. Factor reset, code replacement, admin policy, and scaffold integration remain open.
 
+## M2 factor reset
+
+Migration 0007 enables the runtime identity to delete a factor and adds the reset audit table. `POST /totp/reset` requires a live completed or password-verified pending session bound to the active factor, the current password, and a newer TOTP step or unused recovery code. A reset from a pending session consumes an attempt from its existing budget. The transaction deletes the factor and its recovery hashes, revokes the account's session, and appends an account-and-time audit record. The response clears the cookie. [Reset setup](../README.md#reset-an-authenticator-factor)
+
+The HTTP regression failed against the preceding build and passed with the digest-verified SurrealDB 4.0.1 server in a network-disabled Linux ARM64 container. Both reset methods succeeded on fresh and 0006-upgraded databases. The upgrade retained existing factors and recovery hashes. The test rejected missing or stale cookies, a wrong password, missing Origin, ambiguous proof fields, a spent recovery code, a previously accepted TOTP step, and an exhausted pending challenge. Re-enrollment rejected both spent and previously unused recovery codes and codes generated from the old authenticator secret. Revocation persisted across a restart of the app and database.
+
+Independent review identified a deletion result that allowed a partial reset in the first implementation. The corrected SQL uses the removed records as receipts. The runtime-identity fixture verified atomic rollback on an audit write error and raced reset against pending sign-in completion and fresh password login. The audit table grants the runtime identity create-only access under the migration's permissions.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo test --locked --offline -j 2 -p mira-reference-app --features surrealdb
+cargo +1.100.0 build --locked --offline -j 2 -p mira-reference-app --features totp
+cargo +1.100.0 build --locked --offline -j 2 -p mira-reference-app --features surrealdb
+python3 -B examples/reference-app/tests/session_http.py
+python3 -B examples/reference-app/tests/totp_http.py
+git diff --check
+```
+
+Dependency manifests and the lockfile are unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice. Admin policy, scaffold integration, and account-level throttling remain open.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -266,3 +291,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 authenticator enrollment | [QR decode, valid-code activation, and denial paths](#m2-authenticator-enrollment) | Loopback enrollment verified. Second-factor sign-in and recovery remain open |
 | 2026-12-05 | M2-05 authenticator sign-in | [Pending-session denial, concurrent verification, restart replay, and upgrade](#m2-authenticator-sign-in) | Loopback enforcement verified. Recovery, admin policy, and scaffold integration remain open |
 | 2026-12-05 | M2-05 recovery codes | [One-time issuance, concurrent redemption, restart replay, and upgrade](#m2-recovery-codes) | Loopback recovery verified. Factor reset, admin policy, and scaffold integration remain open |
+| 2026-12-05 | M2-05 factor reset | [Both proof methods, session revocation, and replacement-factor denial](#m2-factor-reset) | Loopback reset verified. Admin policy and scaffold integration remain open |

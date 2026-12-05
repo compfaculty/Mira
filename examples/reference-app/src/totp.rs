@@ -98,6 +98,28 @@ IF $pending_hash = $token_hash {
 COMMIT;";
 const COMPLETE_DECISION: usize = 2;
 
+// Deletion uses the same factor and session records as sign-in completion.
+// A concurrent sign-in or replacement of the cookie cannot commit both writes.
+const RESET: &str = "
+BEGIN;
+LET $live_hash = SELECT VALUE token_hash FROM ONLY $session_id
+    WHERE expires_at > time::now() AND totp_enrollment_id = $enrollment_id AND owner = $owner;
+IF $live_hash = $token_hash {
+    LET $removed_factor = DELETE ONLY $factor
+        WHERE verified_at != NONE AND enrollment_id = $enrollment_id
+            AND (IF $recovery_hash != NONE { recovery_hashes CONTAINS $recovery_hash }
+                 ELSE { last_step < $step })
+        RETURN BEFORE;
+    IF $removed_factor != NONE {
+        LET $removed_session = DELETE ONLY $session_id RETURN BEFORE;
+        IF $removed_session = NONE { THROW 'factor reset could not revoke the session'; };
+        CREATE mira_factor_reset_event SET owner = $owner, occurred_at = time::now() RETURN NONE;
+        true
+    } ELSE { false }
+} ELSE { false };
+COMMIT;";
+const RESET_DECISION: usize = 2;
+
 pub(super) struct EnrollmentKey(RandomizedNonceKey);
 
 impl EnrollmentKey {
@@ -382,7 +404,23 @@ pub(super) async fn verify_login(
 ) -> Result<SessionResponse, HttpError> {
     let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
     let pending = reserve_login_attempt(&state, &token_hash).await?;
-    let factor = RecordId::new("mira_totp", pending.owner.key.clone());
+    let step = load_step(
+        &state,
+        &pending.owner,
+        &pending.totp_enrollment_id,
+        &input.code,
+    )
+    .await?;
+    complete_login(&state, pending, token_hash, SecondFactor::Totp(step)).await
+}
+
+async fn load_step(
+    state: &LoginState,
+    owner: &RecordId,
+    enrollment_id: &str,
+    code: &str,
+) -> Result<i64, HttpError> {
+    let factor = RecordId::new("mira_totp", owner.key.clone());
     let mut response = database::request(
         state
             .db
@@ -391,20 +429,19 @@ pub(super) async fn verify_login(
                  WHERE verified_at != NONE AND enrollment_id = $enrollment_id",
             )
             .bind(("factor", factor))
-            .bind(("enrollment_id", pending.totp_enrollment_id.clone())),
+            .bind(("enrollment_id", enrollment_id.to_owned())),
     )
     .await?
     .check()
     .map_err(|_| UNAVAILABLE)?;
     let ciphertext: Option<String> = response.take(0).map_err(|_| UNAVAILABLE)?;
-    let step = accepted_step(
+    accepted_step(
         &state.enrollment_key,
         &ciphertext.ok_or(UNAUTHORIZED)?,
-        &pending.owner,
-        &pending.totp_enrollment_id,
-        &input.code,
-    )?;
-    complete_login(&state, pending, token_hash, SecondFactor::Totp(step)).await
+        owner,
+        enrollment_id,
+        code,
+    )
 }
 
 pub(super) async fn recover_login(
@@ -415,6 +452,10 @@ pub(super) async fn recover_login(
     let code = Zeroizing::new(input.code);
     let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
     let pending = reserve_login_attempt(&state, &token_hash).await?;
+    complete_login(&state, pending, token_hash, recovery_proof(&code)?).await
+}
+
+fn recovery_proof(code: &str) -> Result<SecondFactor, HttpError> {
     if code.len() != RECOVERY_BYTES * 2
         || !code
             .bytes()
@@ -422,8 +463,7 @@ pub(super) async fn recover_login(
     {
         return Err(INVALID_RECOVERY_CODE);
     }
-    let hash = recovery_digest(&code);
-    complete_login(&state, pending, token_hash, SecondFactor::Recovery(hash)).await
+    Ok(SecondFactor::Recovery(recovery_digest(code)))
 }
 
 async fn reserve_login_attempt(
@@ -449,16 +489,22 @@ enum SecondFactor {
     Recovery(String),
 }
 
+impl SecondFactor {
+    fn into_parts(self) -> (Option<i64>, Option<String>, HttpError) {
+        match self {
+            Self::Totp(step) => (Some(step), None, INVALID_CODE),
+            Self::Recovery(hash) => (None, Some(hash), INVALID_RECOVERY_CODE),
+        }
+    }
+}
+
 async fn complete_login(
     state: &LoginState,
     pending: PendingSession,
     token_hash: String,
     proof: SecondFactor,
 ) -> Result<SessionResponse, HttpError> {
-    let (step, recovery_hash, invalid) = match proof {
-        SecondFactor::Totp(step) => (Some(step), None, INVALID_CODE),
-        SecondFactor::Recovery(hash) => (None, Some(hash), INVALID_RECOVERY_CODE),
-    };
+    let (step, recovery_hash, invalid) = proof.into_parts();
     let factor = RecordId::new("mira_totp", pending.owner.key.clone());
     let session = RecordId::new("mira_session", pending.owner.key.clone());
     let (token, new_hash) = sessions::new_token();
@@ -486,6 +532,97 @@ async fn complete_login(
         return Err(invalid);
     }
     sessions::session_response(StatusCode::NO_CONTENT, &token, 1800)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResetInput {
+    password: String,
+    totp_code: Option<String>,
+    recovery_code: Option<String>,
+}
+
+enum ResetCode {
+    Totp(String),
+    Recovery(Zeroizing<String>),
+}
+
+#[derive(SurrealValue)]
+#[surreal(crate = "surrealdb::types")]
+struct ResetSession {
+    owner: RecordId,
+    totp_enrollment_id: String,
+    pending_attempts: Option<i64>,
+}
+
+pub(super) async fn reset(
+    State(state): State<LoginState>,
+    headers: HeaderMap,
+    Json(input): Json<ResetInput>,
+) -> Result<SessionResponse, HttpError> {
+    let recovery_code = input.recovery_code.map(Zeroizing::new);
+    let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
+    if input.password.is_empty() || input.password.len() > 256 {
+        return Err(UNAUTHORIZED);
+    }
+    let code = match (input.totp_code, recovery_code) {
+        (Some(code), None) => ResetCode::Totp(code),
+        (None, Some(code)) => ResetCode::Recovery(code),
+        _ => return Err((StatusCode::BAD_REQUEST, "provide one second-factor code")),
+    };
+    state.limit_password_attempt()?;
+    let mut response = database::request(
+        state
+            .db
+            .query(
+                "SELECT owner, totp_enrollment_id, pending_attempts FROM mira_session
+                 WHERE token_hash = $token_hash AND expires_at > time::now()
+                    AND totp_enrollment_id != NONE AND owner.id != NONE
+                    AND crypto::argon2::compare(owner.password_hash, $password) LIMIT 1",
+            )
+            .bind(("token_hash", token_hash.clone()))
+            .bind(("password", input.password)),
+    )
+    .await?
+    .check()
+    .map_err(|_| UNAVAILABLE)?;
+    let sessions: Vec<ResetSession> = response.take(0).map_err(|_| UNAVAILABLE)?;
+    let session = sessions.into_iter().next().ok_or(UNAUTHORIZED)?;
+    if session.pending_attempts.is_some() {
+        reserve_login_attempt(&state, &token_hash).await?;
+    }
+    let proof = match code {
+        ResetCode::Recovery(code) => recovery_proof(&code)?,
+        ResetCode::Totp(code) => SecondFactor::Totp(
+            load_step(&state, &session.owner, &session.totp_enrollment_id, &code).await?,
+        ),
+    };
+    let (step, recovery_hash, invalid) = proof.into_parts();
+    let factor = RecordId::new("mira_totp", session.owner.key.clone());
+    let session_id = RecordId::new("mira_session", session.owner.key.clone());
+    let mut response = database::request(
+        state
+            .db
+            .query(RESET)
+            .bind(("factor", factor))
+            .bind(("session_id", session_id))
+            .bind(("owner", session.owner))
+            .bind(("enrollment_id", session.totp_enrollment_id))
+            .bind(("token_hash", token_hash))
+            .bind(("step", step))
+            .bind(("recovery_hash", recovery_hash)),
+    )
+    .await?
+    .check()
+    .map_err(|_| UNAVAILABLE)?;
+    if response
+        .take::<Option<bool>>(RESET_DECISION)
+        .map_err(|_| UNAVAILABLE)?
+        != Some(true)
+    {
+        return Err(invalid);
+    }
+    Ok(sessions::cleared_session())
 }
 
 fn accepted_step(
