@@ -4,10 +4,13 @@
 
 Mira is opinionated: one recommended structure, integrated primitives, straightforward CLI and extension hooks. Optimize for humans and coding agents, not number of configuration knobs. Provide complete, runnable examples, a concise API index, error explanations and upgrade guides.
 
-## Proposed CLI surface
+## CLI surface
+
+`mira new <name> --mira-path <path-to-crates/mira>` generates a standalone Cargo app with Mira liveness on loopback. The development scaffold uses a local checkout while Mira releases are pending. [Quickstart](../README.md#scaffold-a-minimal-app)
+
+### Proposed commands
 
 ```text
-mira new my-service
 mira generate model Record
 mira generate controller records
 mira generate admin Record
@@ -21,7 +24,7 @@ mira worker
 mira check
 ```
 
-Names are illustrative, not actual executable commands. Inherit suitable baseline commands where possible. Scaffolding must be deterministic or explicitly versioned, offline-capable once inputs are available, non-destructive by default, and never generate real secrets. `admin create-user` should securely accept credentials; no default password. Provide dry-run/diff for operations that modify files where practical.
+Command names in this list are illustrative. Inherit suitable baseline commands where possible. Scaffolding must be deterministic or explicitly versioned, offline-capable once inputs are available, non-destructive by default, and never generate real secrets. `admin create-user` should securely accept credentials without a default password. Provide dry-run/diff for operations that modify files where practical.
 
 ## Proposed application layout
 
@@ -45,7 +48,7 @@ my-service/
   README.md
 ```
 
-Actual layout follows accepted baseline. Do not create empty modules or copy framework internals into every app. Generated apps depend on a versioned Mira release and remain independent repositories. Provide a minimal API profile and a full app profile; add agents only when requested. Standard examples use generic entities and fake providers.
+Actual layout follows the accepted baseline. Do not create empty modules or copy framework internals into every app. Generated apps remain independent repositories and will depend on a versioned Mira release once available. Provide a minimal API profile and a full app profile. Add agents only when requested. Standard examples use generic entities and fake providers.
 
 The full-app scaffold should provide sign-in, sign-out, QR enrollment, second-factor verification and recovery screens. Document one setup path from local loopback development to a self-hosted HTTPS deployment using a supplied certificate or opt-in Let's Encrypt. Include the first administrator's enrollment flow. [Web foundations](specs/web-foundations.md)
 

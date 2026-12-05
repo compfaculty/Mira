@@ -1,0 +1,96 @@
+"""Generate a standalone app, build it offline, and check it over loopback."""
+
+import http.client
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def generate(cli, parent, name, mira_path=ROOT / "crates/mira"):
+    return subprocess.run(
+        [cli, "new", name, "--mira-path", mira_path],
+        cwd=parent,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+
+def check_health(app):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        assert app.poll() is None, f"App exited with {app.returncode}"
+        connection = http.client.HTTPConnection("127.0.0.1", 3000, timeout=1)
+        try:
+            connection.request("GET", "/healthz")
+            response = connection.getresponse()
+            assert (response.status, response.read()) == (200, b"ok")
+            return
+        except ConnectionRefusedError:
+            time.sleep(0.05)
+        finally:
+            connection.close()
+    raise AssertionError("App did not serve /healthz within 10 seconds")
+
+
+def main(cli):
+    with tempfile.TemporaryDirectory(prefix="mira-scaffold-") as directory:
+        parent = Path(directory).resolve()
+        name = "sample-app"
+        project = parent / name
+        for invalid in ("../escape", "/escaped", "upperCase", "2fast", "build"):
+            result = generate(cli, parent, invalid)
+            assert result.returncode != 0 and "project name" in result.stderr, result
+        assert generate(cli, parent, name, parent / "missing").returncode != 0
+        assert not list(parent.iterdir())
+
+        if os.name == "posix":
+            link = parent / "linked-app"
+            target = parent / "link-target"
+            link.symlink_to(target, target_is_directory=True)
+            assert generate(cli, parent, link.name).returncode != 0
+            assert link.is_symlink() and not target.exists()
+
+        parent_manifest = parent / "Cargo.toml"
+        workspace = "[workspace]\nresolver = \"3\"\nmembers = []\n"
+        parent_manifest.write_text(workspace)
+        result = generate(cli, parent, name, os.path.relpath(ROOT / "crates/mira", parent))
+        assert result.returncode == 0, result.stderr
+        manifest_path = project / "Cargo.toml"
+        manifest = tomllib.loads(manifest_path.read_text())
+        assert manifest["package"]["name"] == name
+        assert Path(manifest["dependencies"]["mira"]["path"]) == ROOT / "crates/mira"
+        with manifest_path.open("a") as file:
+            file.write("\n# User edit\n")
+        assert generate(cli, parent, name).returncode != 0
+        assert manifest_path.read_text().endswith("# User edit\n")
+
+        target = parent / "target"
+        subprocess.run(
+            ["cargo", "generate-lockfile", "--offline"], cwd=project, check=True, timeout=60
+        )
+        subprocess.run(
+            ["cargo", "build", "--locked", "--offline", "--target-dir", target],
+            cwd=project,
+            check=True,
+            timeout=180,
+        )
+        binary = target / "debug" / (name + ".exe" if os.name == "nt" else name)
+        with subprocess.Popen([binary], cwd=project) as app:
+            try:
+                check_health(app)
+            finally:
+                app.kill()
+        assert parent_manifest.read_text() == workspace
+        print("Scaffold validation and HTTP smoke passed")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

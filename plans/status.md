@@ -10,6 +10,7 @@ Last updated: 2026-12-05.
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
 - Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
 - M2-02 started with session authentication and owner-based authorization for the reference app's CRUD routes. [Verification](#m2-reference-sessions-and-authorization)
+- M2-03 delivered an offline-capable CLI scaffold for a minimal loopback app. [Verification](#m2-minimal-app-scaffold)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -79,6 +80,23 @@ The SDK-enabled binaries built with Rust 1.100.0 and `cargo test --workspace --l
 
 The loopback profile trusts local services and the database runtime identity. Its login throttle is process-local and shared by all users. Password verification can take longer for a known username than for an unknown one. A request already admitted may finish after concurrent revocation. Production authentication and authorization work remains open under M2-02.
 
+## M2 minimal app scaffold
+
+`mira new` creates a standalone Cargo project with the pinned toolchain, a local Mira crate dependency, and loopback liveness. The CLI rejects invalid names and existing destinations and escapes the dependency path in the generated manifest. The CLI has no external dependencies. The full application scaffold depends on the HTTPS and authentication milestones. [Quickstart](../README.md#scaffold-a-minimal-app)
+
+These checks passed on ARM64 macOS with Rust 1.100.0.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo build --locked --offline -j 2 -p mira-cli
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+```
+
+The smoke test rejected invalid names, a missing dependency path, and an existing symlink. It preserved edits to a generated manifest and left the parent Cargo workspace unchanged. The generated app resolved its lockfile from the local cache, built offline, and returned HTTP 200 with the body `ok` from `GET /healthz`. The HTTP check required permission for loopback networking. Broad supply-chain audits were outside this check.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -105,3 +123,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-04 | M2-01 initial SurrealDB integration | [SDK build, regression, HTTP smoke, and graph verification](#m2-surrealdb-reference-profile) | Server fixture and SDK-enabled app verification passed |
 | 2026-12-04 | M2-01 versioned migrations and CRUD | [Fresh, upgrade, rollback, and HTTP verification](#m2-reference-migrations-and-crud) | Reference app acceptance passed |
 | 2026-12-05 | M2-02 reference sessions and CRUD authorization | [Session, ownership, and denial-path verification](#m2-reference-sessions-and-authorization) | Loopback reference profile passed. Production auth remains open |
+| 2026-12-05 | M2-03 minimal app scaffold | [Offline build, input checks, and HTTP smoke](#m2-minimal-app-scaffold) | Generated project built and served liveness |

@@ -30,6 +30,22 @@ curl --fail http://127.0.0.1:3000/healthz
 
 The endpoint returns `ok`.
 
+### Scaffold a minimal app
+
+Build the CLI from the Mira checkout, then run it from the directory where you want the new app. Set `MIRA_ROOT` to the absolute path to your checkout.
+
+```sh
+cargo build --locked -p mira-cli
+cd /path/to/projects
+"$MIRA_ROOT/target/debug/mira" new my-service --mira-path "$MIRA_ROOT/crates/mira"
+cd my-service
+cargo run
+```
+
+The generated app serves the same `/healthz` endpoint on port 3000. Stop the reference app first if it is using that port. The generated manifest uses an absolute path to the local Mira crate. Commit the generated `Cargo.lock` to repeat builds with `cargo run --locked`. Once the toolchain, registry index, and dependencies are cached, you can generate the lockfile and build offline. See the generated README for those commands.
+
+`mira new` creates a new directory in the current working directory and refuses existing destinations. Use a name of up to 64 lowercase ASCII letters, digits, or hyphens, beginning with a letter. Cargo reserves `build`, `deps`, `examples`, and `incremental`. A filesystem error after directory creation can leave a partial scaffold. Inspect that directory before retrying.
+
 ### SurrealDB reference profile
 
 On Linux ARM64, set `MIRA_SURREAL_BIN` to the retained executable from ADR 0004. Verify its SHA-256 before starting it. Supply `SURREAL_USER` and `SURREAL_PASS` through your local secret manager for the operator account.

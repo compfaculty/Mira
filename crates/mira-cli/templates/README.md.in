@@ -1,0 +1,18 @@
+# @NAME@
+
+This Mira application listens on IPv4 loopback at port 3000.
+
+```sh
+cargo generate-lockfile --offline
+cargo run --locked --offline
+```
+
+The offline commands require the pinned Rust toolchain and cached Cargo dependencies. Commit the generated `Cargo.lock` to preserve its resolution.
+
+From another terminal, check that the app returns HTTP 200 with the body `ok`.
+
+```sh
+curl --fail http://127.0.0.1:3000/healthz
+```
+
+The manifest points to the local Mira checkout used during generation. Update that path if you move the checkout.
