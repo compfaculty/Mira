@@ -23,7 +23,7 @@ Last updated: 2026-12-05.
 - M2-05 serves the generated TOTP admin flow over supplied-certificate HTTPS with Secure, transport-specific cookies. [Verification](#m2-https-authentication)
 - M2-05 serves the generated TOTP admin flow through a trusted TLS-terminating reverse proxy. [Verification](#m2-reverse-proxy-authentication)
 - M2-05 serves the generated TOTP admin flow over ACME HTTPS with Secure cookies and an HTTP listener dedicated to challenges and redirects. [Verification](#m2-acme-authentication)
-- M2-06 adds bounded signal-driven shutdown for the reference and generated apps in loopback HTTP and supplied-certificate HTTPS modes. [Verification](#m2-graceful-shutdown)
+- M2-06 adds bounded signal-driven shutdown for the reference and generated apps in all four server modes. [Verification](#m2-graceful-shutdown)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -414,7 +414,7 @@ The durable download workflow is prepared locally. It uses a pinned GitHub App a
 
 ## M2 graceful shutdown
 
-The reference app and CLI scaffold opt into `Server::serve_with_graceful_shutdown` for loopback HTTP and supplied-certificate HTTPS. On Ctrl-C or Unix SIGTERM, the listener closes and active HTTP requests have up to ten seconds to drain. The server closes idle connections, cancels unfinished TLS handshakes, and cancels remaining server-owned HTTP connections at the deadline. Existing `Server::serve` callers remain signal-neutral. [Shutdown contract](../docs/specs/web-foundations.md#https)
+The initial change covered loopback HTTP and supplied-certificate HTTPS in the reference app and CLI scaffold. On Ctrl-C or Unix SIGTERM, the listener closes and active HTTP requests have up to ten seconds to drain. The server closes idle connections, cancels unfinished TLS handshakes, and cancels remaining server-owned HTTP connections at the deadline. Existing `Server::serve` callers remain signal-neutral. [Shutdown contract](../docs/specs/web-foundations.md#https)
 
 The loopback regression against the previous source reset an in-flight upload instead of returning its response. On ARM64 macOS, the updated fixture passed in both modes. It observed the listening socket and idle keep-alive connection close, completed an upload after SIGINT, and verified that an unfinished upload was disconnected at the deadline after SIGTERM.
 
@@ -435,6 +435,27 @@ python3 -B crates/mira/tests/https.py target/debug/mira-reference-app
 python3 -B crates/mira/tests/acme.py /path/to/pebble /path/to/pebble-challtestsrv
 git diff --check
 ```
+
+The follow-up extends the same drain to reverse-proxy mode and both ACME listeners. The proxy uses the accepted TCP peer for its existing forwarding checks. ACME cancels issuance or renewal at shutdown and holds the state lock until both listeners finish draining. Independent static review found no blocking issues in peer trust, cancellation, or state lifetime. The Cargo manifests and lockfile are unchanged.
+
+On ARM64 macOS with Rust 1.100.0, the extended shutdown test reproduced an in-flight upload reset on the prior proxy path. With the fix, real sockets verified that Ctrl-C drained an in-flight upload and SIGTERM canceled a stalled upload at the ten-second deadline in all four modes. It also verified closure of the ACME HTTP-01 listener and its idle connection. The proxy denial-path suite passed against the reference app. Digest-verified Pebble v2.10.3 verified clean exit during cold-start issuance with the CA paused, followed by successful HTTP-01, cached restart, renewal, outage, expiry, and recovery.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo build --locked --offline -p mira-cli -p mira-reference-app -j 2
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+python3 -B crates/mira/tests/shutdown.py
+python3 -B crates/mira/tests/proxy.py target/debug/mira-reference-app
+python3 -B crates/mira/tests/acme.py /path/to/pebble /path/to/pebble-challtestsrv
+git diff --check
+```
+
+These checks passed locally. The doc-test command found zero doctests. Hosted CI and public Let's Encrypt staging were outside this verification. Cargo audit, deny, and vet were unavailable locally.
 
 ## Canceled multi-engine coding agent pilot
 
@@ -475,3 +496,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 HTTPS authentication | [Secure cookies, direct TLS, and admin denial paths](#m2-https-authentication) | Generated admin flow verified over supplied-certificate HTTPS |
 | 2026-12-05 | M2-05 reverse-proxy authentication | [Secure cookies, peer trust, and admin denial paths](#m2-reverse-proxy-authentication) | Generated admin flow verified through a TLS-terminating proxy |
 | 2026-12-05 | M2-05 ACME authentication | [Pebble HTTP-01, Secure cookies, and admin denial paths](#m2-acme-authentication) | Generated app obtained a certificate and completed the admin flow in the same process |
+| 2026-12-05 | M2-06 shutdown across server modes | [Signal, proxy trust, and Pebble verification](#m2-graceful-shutdown) | All four modes drained requests and enforced the deadline |

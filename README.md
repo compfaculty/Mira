@@ -103,6 +103,10 @@ For a generated app, use `cargo run --locked`. If the proxy runs on another host
 
 Configure the proxy to overwrite `X-Forwarded-Proto` with `https` or `http` from its client connection and `X-Forwarded-Host` with the public authority. Send one value for each header. Mira admits requests from a listed peer with HTTPS metadata matching the configured origin and strips forwarding headers before routing. Other requests with a path receive a 308 to the configured HTTPS origin with their path and query preserved. Run with `--features totp` to use the [TOTP admin flow](#run-the-totp-admin-flow-over-https) behind the proxy.
 
+### Stop the server gracefully
+
+Send Ctrl-C or, on Unix, SIGTERM to the running app. The reference app and generated apps close their listeners and give active requests up to ten seconds to finish. In ACME mode both the HTTPS and HTTP-01 listeners close, and certificate issuance or renewal stops. [Shutdown contract](docs/specs/web-foundations.md#https)
+
 ### SurrealDB reference profile
 
 On Linux ARM64, set `MIRA_SURREAL_BIN` to the retained executable from ADR 0004. Verify its SHA-256 before starting it. Supply `SURREAL_USER` and `SURREAL_PASS` through your local secret manager for the operator account.

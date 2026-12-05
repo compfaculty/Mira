@@ -174,6 +174,13 @@ def verify_lifecycle(binary, ca, path):
     command = [binary, "--ignored", "--exact", "--nocapture", "server::acme::tests::fixture_server"]
     ctx = ssl.create_default_context(cafile=ca.issuer)
     ca.process.send_signal(signal.SIGSTOP)
+    with running(command, path, path / "shutdown.log", env) as app:
+        wait_for("challenge-only HTTP while the CA is paused", lambda: plain_http(http_port, "/healthz")[0] == 404)
+        assert_handshake_closed(https_port)
+        app.send_signal(signal.SIGTERM)
+        assert app.wait(timeout=3) == 0
+        assert not (state / "account.json").exists()
+
     with running(command, path, path / "initial.log", env):
         wait_for("challenge-only HTTP", lambda: plain_http(http_port, "/healthz")[0] == 404)
         assert plain_http(http_port, "/.well-known/acme-challenge/unknown")[0] == 404
@@ -263,7 +270,7 @@ def main(pebble, dns_fixture):
         path = Path(directory)
         with pebble_fixture(pebble, dns_fixture, path, validity=36) as ca:
             verify_lifecycle(binary, ca, path)
-    print("Pebble HTTP-01 issuance, cached restart, renewal, outage, expiry, and recovery passed")
+    print("Pebble shutdown during issuance, HTTP-01, cached restart, renewal, outage, expiry, and recovery passed")
 
 
 if __name__ == "__main__":

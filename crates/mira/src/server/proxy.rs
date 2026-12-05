@@ -68,7 +68,7 @@ impl Config {
         .await
     }
 
-    fn wrap(self, app: Router) -> Router {
+    pub(super) fn wrap(self, app: Router) -> Router {
         Router::new()
             .fallback_service(app)
             .layer(middleware::from_fn_with_state(

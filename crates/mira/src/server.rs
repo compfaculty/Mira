@@ -16,7 +16,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use axum::{Router, serve::Listener};
+use axum::{Router, extract::ConnectInfo, serve::Listener};
 use hyper::{
     server::conn::http1,
     service::{Service, service_fn},
@@ -204,13 +204,13 @@ impl Server {
         self.serve_inner(app, false).await
     }
 
-    /// Opens the configured listener with signal-driven shutdown for loopback
-    /// HTTP and supplied-certificate HTTPS.
+    /// Opens the configured listeners with signal-driven shutdown.
     ///
     /// This installs process-wide handlers for Ctrl-C and Unix SIGTERM. The
     /// handlers replace the default signal behavior for the life of the process.
-    /// On shutdown the server stops accepting connections and gives active
-    /// HTTP requests and responses ten seconds to drain.
+    /// On shutdown all listeners stop accepting connections and give active
+    /// HTTP requests and responses up to ten seconds to drain. ACME issuance
+    /// and renewal stop when shutdown begins.
     pub async fn serve_with_graceful_shutdown(self, app: Router) -> io::Result<()> {
         self.serve_inner(app, true).await
     }
@@ -225,14 +225,19 @@ impl Server {
             }
         };
         match self.transport {
-            Transport::Loopback if graceful => serve_loopback(listener, app, shutdown).await,
+            Transport::Loopback if graceful => {
+                serve_plain_http(listener, app, shutdown, false).await
+            }
             Transport::Loopback => axum::serve(listener, app).await,
+            Transport::Proxy(config) if graceful => {
+                serve_plain_http(listener, config.wrap(app), shutdown, true).await
+            }
             Transport::Proxy(config) => config.serve(listener, app).await,
             Transport::Supplied(tls, _) => {
                 serve_https(listener, || Some((tls.clone(), None)), app, shutdown).await
             }
             #[cfg(all(feature = "acme", unix))]
-            Transport::Acme(config) => config.serve(listener, app).await,
+            Transport::Acme(config) => config.serve(listener, app, shutdown).await,
         }
     }
 }
@@ -259,14 +264,21 @@ async fn shutdown_signal() -> io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
-async fn serve_loopback(
+async fn serve_plain_http(
     listener: TcpListener,
     app: Router,
     signal: impl Future<Output = io::Result<()>>,
+    include_peer: bool,
 ) -> io::Result<()> {
-    // Preserve Axum's loopback upgrade support and connection policy.
-    serve_connections(listener, usize::MAX, signal, |socket, drain| {
+    // Preserve Axum's upgrade support and connection policy.
+    serve_connections(listener, usize::MAX, signal, |socket, peer, drain| {
         let service = TowerToHyperService::new(app.clone());
+        let service = service_fn(move |mut request: hyper::Request<_>| {
+            if include_peer {
+                request.extensions_mut().insert(ConnectInfo(peer));
+            }
+            service.call(request)
+        });
         async move {
             let builder = auto::Builder::new(TokioExecutor::new());
             let connection = builder.serve_connection_with_upgrades(TokioIo::new(socket), service);
@@ -285,7 +297,7 @@ async fn serve_https(
     app: Router,
     signal: impl Future<Output = io::Result<()>>,
 ) -> io::Result<()> {
-    serve_connections(listener, MAX_CONNECTIONS, signal, |socket, mut drain| {
+    serve_connections(listener, MAX_CONNECTIONS, signal, |socket, _, mut drain| {
         let identity = identity();
         let app = app.clone();
         async move {
@@ -388,7 +400,7 @@ async fn serve_connections<F, Connection>(
     handle: F,
 ) -> io::Result<()>
 where
-    F: Fn(TcpStream, watch::Receiver<()>) -> Connection,
+    F: Fn(TcpStream, SocketAddr, watch::Receiver<()>) -> Connection,
     Connection: Future<Output = ()> + Send + 'static,
 {
     let mut connections = JoinSet::new();
@@ -399,8 +411,8 @@ where
             biased;
             result = signal.as_mut() => break result,
             _ = connections.join_next(), if !connections.is_empty() => {}
-            (socket, _) = Listener::accept(&mut listener), if connections.len() < limit => {
-                connections.spawn(handle(socket, drain_rx.clone()));
+            (socket, peer) = Listener::accept(&mut listener), if connections.len() < limit => {
+                connections.spawn(handle(socket, peer, drain_rx.clone()));
             }
         }
     };

@@ -5,9 +5,12 @@ mod tests;
 
 use futures_util::FutureExt;
 use std::{
-    env, io,
+    env,
+    future::Future,
+    io,
     net::{Ipv4Addr, SocketAddr},
     panic::AssertUnwindSafe,
+    pin::pin,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -103,7 +106,12 @@ impl Config {
         &self.name
     }
 
-    pub(super) async fn serve(self, https: TcpListener, app: Router) -> io::Result<()> {
+    pub(super) async fn serve(
+        self,
+        https: TcpListener,
+        app: Router,
+        signal: impl Future<Output = io::Result<()>>,
+    ) -> io::Result<()> {
         let http = TcpListener::bind(self.http_bind).await?;
         let cached = self.storage.read(CERTIFICATE_FILE)?.and_then(|bytes| {
             let cached = serde_json::from_slice::<Material>(&bytes)
@@ -122,11 +130,12 @@ impl Config {
         let challenge_app = Router::new()
             .fallback(challenge_http)
             .with_state(state.clone());
+        let (shutdown, _) = watch::channel(());
         let serve_http = serve_connections(
             http,
             MAX_CONNECTIONS,
-            std::future::pending(),
-            |socket, drain| serve_http1(socket, challenge_app.clone(), None, drain),
+            wait_for_shutdown(shutdown.subscribe()),
+            |socket, _, drain| serve_http1(socket, challenge_app.clone(), None, drain),
         );
         let serve_tls = serve_https(
             https,
@@ -136,13 +145,20 @@ impl Config {
                     .map(|current| (current.acceptor.clone(), Some(current.expires)))
             },
             app,
-            std::future::pending(),
+            wait_for_shutdown(shutdown.subscribe()),
         );
-        tokio::select! {
+        let mut listeners = pin!(async { tokio::try_join!(serve_http, serve_tls).map(|_| ()) });
+        let result = tokio::select! {
+            biased;
+            result = signal => result,
             result = self.maintain(&state) => result,
-            result = serve_http => result,
-            result = serve_tls => result,
-        }
+            result = listeners.as_mut() => return result,
+        };
+        // Issuance and renewal are dropped before either listener starts draining.
+        state.challenge.send_replace(None);
+        shutdown.send_replace(());
+        listeners.await?;
+        result
     }
 
     fn validate(&self, material: &Material) -> io::Result<Certificate> {
@@ -351,6 +367,11 @@ impl Config {
         self.storage.replace(ACCOUNT_FILE, &encoded)?;
         Ok(account)
     }
+}
+
+async fn wait_for_shutdown(mut shutdown: watch::Receiver<()>) -> io::Result<()> {
+    let _ = shutdown.changed().await;
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize)]

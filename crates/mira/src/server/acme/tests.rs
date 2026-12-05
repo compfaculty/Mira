@@ -21,5 +21,8 @@ async fn fixture_server() {
         attempt_timeout: Duration::from_secs(4),
         max_backoff: Duration::from_secs(4),
     };
-    config.serve(https, crate::router()).await.unwrap();
+    config
+        .serve(https, crate::router(), crate::server::shutdown_signal())
+        .await
+        .unwrap();
 }
