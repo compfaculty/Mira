@@ -244,7 +244,7 @@ python3 -B crates/mira/tests/acme_pebble_auth.py \
 
 The test uses a temporary build configured for the loopback Pebble directory and its API trust root. It starts with empty ACME state, verifies the issued leaf over TLS, and checks Secure session cookies and admin access before and after second-factor verification.
 
-The separate **Live Pebble TOTP integration** CI job runs on pushes to `main` and same-repository pull requests. Configure the `MIRA_SURREAL_FIXTURE_URL` Actions secret with a runner-accessible HTTPS download of the raw patched Linux ARM64 executable from [ADR 0004](docs/adr/0004-baseline-selection.md). The job verifies all fixture digests, fetches locked Cargo dependencies, then runs the build and integration in a container with loopback only.
+The separate **Live Pebble TOTP integration** CI job runs on pushes to `main` and same-repository pull requests. Set the `MIRA_SURREAL_FIXTURE_URL` Actions secret to the GitHub release asset API URL for the raw patched Linux ARM64 executable from [ADR 0004](docs/adr/0004-baseline-selection.md). Set the `MIRA_SURREAL_FIXTURE_APP_CLIENT_ID` Actions variable and `MIRA_SURREAL_FIXTURE_APP_PRIVATE_KEY` Actions secret for a private GitHub App installed only on `compfaculty/mira-ci-fixtures` with read-only Contents access. Each job mints its own short-lived download token, verifies all fixture digests, fetches locked Cargo dependencies, then runs the build and integration in a container with loopback only.
 
 ## Development
 

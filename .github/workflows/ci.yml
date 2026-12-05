@@ -49,13 +49,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Mint a read-only fixture token
+        id: fixture-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MIRA_SURREAL_FIXTURE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MIRA_SURREAL_FIXTURE_APP_PRIVATE_KEY }}
+          owner: compfaculty
+          repositories: mira-ci-fixtures
+          permission-contents: read
+
       - name: Download and verify fixture binaries
         env:
           SURREAL_FIXTURE_URL: ${{ secrets.MIRA_SURREAL_FIXTURE_URL }}
+          SURREAL_FIXTURE_TOKEN: ${{ steps.fixture-token.outputs.token }}
         run: |
           set -euo pipefail
-          if [[ -z "$SURREAL_FIXTURE_URL" ]]; then
-            echo "::error::Set the MIRA_SURREAL_FIXTURE_URL Actions secret to an HTTPS download of the patched ARM64 SurrealDB binary from ADR 0004."
+          if [[ ! "$SURREAL_FIXTURE_URL" =~ ^https://api\.github\.com/repos/compfaculty/mira-ci-fixtures/releases/assets/[0-9]+$ ]]; then
+            echo "::error::Set MIRA_SURREAL_FIXTURE_URL to the GitHub API URL of the private SurrealDB release asset."
+            exit 1
+          fi
+          if [[ -z "$SURREAL_FIXTURE_TOKEN" ]]; then
+            echo "::error::The fixture reader app did not issue a token."
             exit 1
           fi
 
@@ -63,14 +78,18 @@ jobs:
           mkdir -p "$fixture_dir"
           cd "$fixture_dir"
           download() {
+            local output="$1" url="$2"
+            shift 2
             curl --disable --proto '=https' --proto-redir '=https' --fail --silent --show-error \
-              --location --max-time 120 --retry 2 --output "$1" -- "$2"
+              --location --max-time 120 --retry 2 --output "$output" "$@" -- "$url"
           }
 
           pebble_release=https://github.com/letsencrypt/pebble/releases/download/v2.10.3
           download pebble.tar.gz "$pebble_release/pebble-linux-arm64.tar.gz"
           download challtestsrv.tar.gz "$pebble_release/pebble-challtestsrv-linux-arm64.tar.gz"
-          download surreal "$SURREAL_FIXTURE_URL"
+          download surreal "$SURREAL_FIXTURE_URL" \
+            --header 'Accept: application/octet-stream' \
+            --header "Authorization: Bearer $SURREAL_FIXTURE_TOKEN"
 
           sha256sum --check --strict <<'CHECKSUMS'
           1dc8fa9b1dd68529eb62fe685d3a40d5929cea8a17fefbff0940aed0901a1a47  pebble.tar.gz

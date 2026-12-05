@@ -405,7 +405,11 @@ python3 -B crates/mira/tests/acme_pebble_auth.py /path/to/pebble /path/to/pebble
 
 CI defines a separate **Live Pebble TOTP integration** job for pushes to `main` and same-repository pull requests. It verifies the pinned fixture digests before extraction or execution and fetches locked Cargo dependencies before starting the network-disabled ARM64 test container. The patched database fixture stays private, and the download URL is available only to the retrieval step. The hosted run needs the `MIRA_SURREAL_FIXTURE_URL` Actions secret. [CI workflow](../.github/workflows/ci.yml) · [Setup](../README.md#run-the-totp-admin-flow-over-https)
 
-The local replay used retained downloads, verified all three digests, fetched into an empty Cargo cache, and passed the integration using the CI container command. A modified archive failed verification before extraction. The missing-secret check, workflow shell syntax, ShellCheck, and independent review passed. Hosted execution remains pending the approved fixture URL.
+The local replay used retained downloads, verified all three digests, fetched into an empty Cargo cache, and passed the integration using the CI container command. A modified archive failed verification before extraction. The missing-secret check, workflow shell syntax, ShellCheck, and independent review passed.
+
+The hosted ARM64 job passed on attempt 2 for commit `860a9d8`. GitHub verified all three fixture digests and passed the HTTP-01 and TOTP integration in the loopback-only container. The SurrealDB asset is stored in a private release alongside its license and lockfile patch. This attempt used an expiring signed HTTPS download in `MIRA_SURREAL_FIXTURE_URL`. Future runs require a fresh signed URL or durable authenticated access. [Hosted job](https://github.com/compfaculty/Mira/actions/runs/47551535710/job/145772980326)
+
+The durable download workflow is prepared locally. It uses a pinned GitHub App action to mint a short-lived Contents read token scoped to the fixture repository and restricts authenticated downloads to that repository's release asset API. Local tests rejected invalid URLs and missing tokens, then verified the three fixtures after an authenticated download. Independent review and the check that the loopback-only command matches the hosted baseline passed. Hosted configuration and the rerun are pending GitHub App registration and installation approval.
 
 ## Canceled multi-engine coding agent pilot
 
