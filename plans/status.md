@@ -23,6 +23,7 @@ Last updated: 2026-12-05.
 - M2-05 serves the generated TOTP admin flow over supplied-certificate HTTPS with Secure, transport-specific cookies. [Verification](#m2-https-authentication)
 - M2-05 serves the generated TOTP admin flow through a trusted TLS-terminating reverse proxy. [Verification](#m2-reverse-proxy-authentication)
 - M2-05 serves the generated TOTP admin flow over ACME HTTPS with Secure cookies and an HTTP listener dedicated to challenges and redirects. [Verification](#m2-acme-authentication)
+- M2-06 adds bounded signal-driven shutdown for the reference and generated apps in loopback HTTP and supplied-certificate HTTPS modes. [Verification](#m2-graceful-shutdown)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -410,6 +411,30 @@ The local replay used retained downloads, verified all three digests, fetched in
 The hosted ARM64 job passed on attempt 2 for commit `860a9d8`. GitHub verified all three fixture digests and passed the HTTP-01 and TOTP integration in the loopback-only container. The SurrealDB asset is stored in a private release alongside its license and lockfile patch. This attempt used an expiring signed HTTPS download in `MIRA_SURREAL_FIXTURE_URL`. Future runs require a fresh signed URL or durable authenticated access. [Hosted job](https://github.com/compfaculty/Mira/actions/runs/47551535710/job/145772980326)
 
 The durable download workflow is prepared locally. It uses a pinned GitHub App action to mint a short-lived Contents read token scoped to the fixture repository and restricts authenticated downloads to that repository's release asset API. Local tests rejected invalid URLs and missing tokens, then verified the three fixtures after an authenticated download. Independent review and the check that the loopback-only command matches the hosted baseline passed. Hosted configuration and the rerun are pending GitHub App registration and installation approval.
+
+## M2 graceful shutdown
+
+The reference app and CLI scaffold opt into `Server::serve_with_graceful_shutdown` for loopback HTTP and supplied-certificate HTTPS. On Ctrl-C or Unix SIGTERM, the listener closes and active HTTP requests have up to ten seconds to drain. The server closes idle connections, cancels unfinished TLS handshakes, and cancels remaining server-owned HTTP connections at the deadline. Existing `Server::serve` callers remain signal-neutral. [Shutdown contract](../docs/specs/web-foundations.md#https)
+
+The loopback regression against the previous source reset an in-flight upload instead of returning its response. On ARM64 macOS, the updated fixture passed in both modes. It observed the listening socket and idle keep-alive connection close, completed an upload after SIGINT, and verified that an unfinished upload was disconnected at the deadline after SIGTERM.
+
+The generated-app smoke test, all 24 supplied-certificate startup denials, and the Pebble issuance, renewal, and expiry regression passed locally.
+
+Independent review identified the process-wide lifetime of Tokio signal handlers. The opt-in API confines that change to foreground apps and embedders that explicitly select it. SHA-256 checks of cached `errno 0.3.15` and `signal-hook-registry 1.4.8` matched the lockfile. Existing package versions are unchanged. Cargo audit, deny, and vet were unavailable locally.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+python3 -B crates/mira/tests/shutdown.py
+cargo build --locked --offline -p mira-cli -p mira-reference-app -j 2
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+python3 -B crates/mira/tests/https.py target/debug/mira-reference-app
+python3 -B crates/mira/tests/acme.py /path/to/pebble /path/to/pebble-challtestsrv
+git diff --check
+```
 
 ## Canceled multi-engine coding agent pilot
 

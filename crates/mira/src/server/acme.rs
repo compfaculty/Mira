@@ -34,7 +34,9 @@ use tokio_rustls::TlsAcceptor;
 use x509_parser::parse_x509_certificate;
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{bind_address, invalid, serve_connections, serve_http1, serve_https, tls};
+use super::{
+    MAX_CONNECTIONS, bind_address, invalid, serve_connections, serve_http1, serve_https, tls,
+};
 
 const CHALLENGE_PREFIX: &str = "/.well-known/acme-challenge/";
 const ACCOUNT_FILE: &str = "account.json";
@@ -120,9 +122,12 @@ impl Config {
         let challenge_app = Router::new()
             .fallback(challenge_http)
             .with_state(state.clone());
-        let serve_http = serve_connections(http, |socket| {
-            serve_http1(socket, challenge_app.clone(), None)
-        });
+        let serve_http = serve_connections(
+            http,
+            MAX_CONNECTIONS,
+            std::future::pending(),
+            |socket, drain| serve_http1(socket, challenge_app.clone(), None, drain),
+        );
         let serve_tls = serve_https(
             https,
             || {
@@ -131,11 +136,12 @@ impl Config {
                     .map(|current| (current.acceptor.clone(), Some(current.expires)))
             },
             app,
+            std::future::pending(),
         );
         tokio::select! {
             result = self.maintain(&state) => result,
-            never = serve_http => never,
-            never = serve_tls => never,
+            result = serve_http => result,
+            result = serve_tls => result,
         }
     }
 

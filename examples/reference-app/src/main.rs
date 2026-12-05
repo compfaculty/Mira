@@ -26,6 +26,8 @@ async fn main() -> io::Result<()> {
     }
     #[cfg(not(feature = "surrealdb"))]
     {
-        mira::Server::from_env()?.serve(mira::router()).await
+        mira::Server::from_env()?
+            .serve_with_graceful_shutdown(mira::router())
+            .await
     }
 }

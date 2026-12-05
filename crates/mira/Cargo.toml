@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-acme = ["dep:futures-util", "dep:http-body-util", "dep:hyper-rustls", "dep:instant-acme", "dep:serde", "dep:serde_json", "dep:x509-parser", "hyper-util/client-legacy", "tokio/sync"]
+acme = ["dep:futures-util", "dep:http-body-util", "dep:hyper-rustls", "dep:instant-acme", "dep:serde", "dep:serde_json", "dep:x509-parser", "hyper-util/client-legacy"]
 
 [dependencies]
 axum = { workspace = true, features = ["original-uri"] }
@@ -19,7 +19,7 @@ instant-acme = { version = "=0.8.5", default-features = false, features = ["aws-
 rustls = { version = "=0.23.47", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "=1.0.229", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.154", optional = true }
-tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false }
 webpki-roots = "=1.0.12"
 x509-parser = { version = "=0.18.1", default-features = false, optional = true }

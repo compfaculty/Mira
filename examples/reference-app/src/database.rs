@@ -34,7 +34,7 @@ pub(super) async fn run() -> io::Result<()> {
     let server = mira::Server::from_env()?;
     let policy = crate::sessions::RequestPolicy::for_server(&server)?;
     server
-        .serve(mira::router().merge(router(policy).await?))
+        .serve_with_graceful_shutdown(mira::router().merge(router(policy).await?))
         .await
 }
 

@@ -1,6 +1,8 @@
 #[cfg(all(feature = "acme", unix))]
 mod acme;
 mod proxy;
+#[cfg(all(test, unix))]
+mod tests;
 mod tls;
 
 pub use proxy::VerifiedProxyHttps;
@@ -10,6 +12,7 @@ use std::{
     future::Future,
     io,
     net::{Ipv4Addr, SocketAddr},
+    pin::{Pin, pin},
     time::{Duration, SystemTime},
 };
 
@@ -19,15 +22,17 @@ use hyper::{
     service::{Service, service_fn},
 };
 use hyper_util::{
-    rt::{TokioIo, TokioTimer},
+    rt::{TokioExecutor, TokioIo, TokioTimer},
+    server::conn::auto,
     service::TowerToHyperService,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
+    sync::watch,
     task::JoinSet,
-    time::sleep,
+    time::{sleep, timeout},
 };
 use tokio_rustls::TlsAcceptor;
 
@@ -52,6 +57,7 @@ const MAX_CONNECTIONS: usize = 256;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A validated listener configuration for a Mira application.
 pub struct Server {
@@ -195,12 +201,35 @@ impl Server {
 
     /// Opens the configured listener and serves the router.
     pub async fn serve(self, app: Router) -> io::Result<()> {
+        self.serve_inner(app, false).await
+    }
+
+    /// Opens the configured listener with signal-driven shutdown for loopback
+    /// HTTP and supplied-certificate HTTPS.
+    ///
+    /// This installs process-wide handlers for Ctrl-C and Unix SIGTERM. The
+    /// handlers replace the default signal behavior for the life of the process.
+    /// On shutdown the server stops accepting connections and gives active
+    /// HTTP requests and responses ten seconds to drain.
+    pub async fn serve_with_graceful_shutdown(self, app: Router) -> io::Result<()> {
+        self.serve_inner(app, true).await
+    }
+
+    async fn serve_inner(self, app: Router, graceful: bool) -> io::Result<()> {
         let listener = TcpListener::bind(self.address).await?;
+        let shutdown = async move {
+            if graceful {
+                shutdown_signal().await
+            } else {
+                std::future::pending().await
+            }
+        };
         match self.transport {
+            Transport::Loopback if graceful => serve_loopback(listener, app, shutdown).await,
             Transport::Loopback => axum::serve(listener, app).await,
             Transport::Proxy(config) => config.serve(listener, app).await,
             Transport::Supplied(tls, _) => {
-                serve_https(listener, || Some((tls.clone(), None)), app).await
+                serve_https(listener, || Some((tls.clone(), None)), app, shutdown).await
             }
             #[cfg(all(feature = "acme", unix))]
             Transport::Acme(config) => config.serve(listener, app).await,
@@ -212,12 +241,51 @@ fn has_settings(settings: &[&str]) -> bool {
     settings.iter().any(|name| env::var_os(name).is_some())
 }
 
+#[cfg(unix)]
+async fn shutdown_signal() -> io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        _ = interrupt.recv() => {}
+        _ = terminate.recv() => {}
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() -> io::Result<()> {
+    tokio::signal::ctrl_c().await
+}
+
+async fn serve_loopback(
+    listener: TcpListener,
+    app: Router,
+    signal: impl Future<Output = io::Result<()>>,
+) -> io::Result<()> {
+    // Preserve Axum's loopback upgrade support and connection policy.
+    serve_connections(listener, usize::MAX, signal, |socket, drain| {
+        let service = TowerToHyperService::new(app.clone());
+        async move {
+            let builder = auto::Builder::new(TokioExecutor::new());
+            let connection = builder.serve_connection_with_upgrades(TokioIo::new(socket), service);
+            drain_connection(connection, drain, |connection| {
+                connection.graceful_shutdown()
+            })
+            .await;
+        }
+    })
+    .await
+}
+
 async fn serve_https(
     listener: TcpListener,
     identity: impl Fn() -> Option<(TlsAcceptor, Option<SystemTime>)>,
     app: Router,
-) -> ! {
-    serve_connections(listener, |socket| {
+    signal: impl Future<Output = io::Result<()>>,
+) -> io::Result<()> {
+    serve_connections(listener, MAX_CONNECTIONS, signal, |socket, mut drain| {
         let identity = identity();
         let app = app.clone();
         async move {
@@ -225,8 +293,13 @@ async fn serve_https(
                 return;
             };
             let budget = remaining(expires, HANDSHAKE_TIMEOUT);
-            if let Some(Ok(stream)) = within(budget, acceptor.accept(socket)).await {
-                serve_http1(stream, app, expires).await;
+            let stream = tokio::select! {
+                biased;
+                _ = drain.changed() => return,
+                stream = within(budget, acceptor.accept(socket)) => stream,
+            };
+            if let Some(Ok(stream)) = stream {
+                serve_http1(stream, app, expires, drain).await;
             }
         }
     })
@@ -242,8 +315,12 @@ fn remaining(expires: Option<SystemTime>, limit: Duration) -> Duration {
     })
 }
 
-async fn serve_http1<IO>(io: IO, app: Router, expires: Option<SystemTime>)
-where
+async fn serve_http1<IO>(
+    io: IO,
+    app: Router,
+    expires: Option<SystemTime>,
+    drain: watch::Receiver<()>,
+) where
     IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut http = http1::Builder::new();
@@ -268,9 +345,29 @@ where
     });
     let _ = within(
         remaining(expires, CONNECTION_TIMEOUT),
-        http.serve_connection(TokioIo::new(io), guarded),
+        drain_connection(
+            http.serve_connection(TokioIo::new(io), guarded),
+            drain,
+            |connection| connection.graceful_shutdown(),
+        ),
     )
     .await;
+}
+
+async fn drain_connection<F: Future>(
+    connection: F,
+    mut drain: watch::Receiver<()>,
+    graceful_shutdown: impl FnOnce(Pin<&mut F>),
+) {
+    let mut connection = pin!(connection);
+    tokio::select! {
+        biased;
+        _ = drain.changed() => {
+            graceful_shutdown(connection.as_mut());
+            let _ = connection.await;
+        }
+        _ = connection.as_mut() => {}
+    }
 }
 
 async fn within<F: Future>(budget: Duration, future: F) -> Option<F::Output> {
@@ -284,20 +381,40 @@ async fn within<F: Future>(budget: Duration, future: F) -> Option<F::Output> {
     }
 }
 
-async fn serve_connections<F, Connection>(mut listener: TcpListener, handle: F) -> !
+async fn serve_connections<F, Connection>(
+    mut listener: TcpListener,
+    limit: usize,
+    signal: impl Future<Output = io::Result<()>>,
+    handle: F,
+) -> io::Result<()>
 where
-    F: Fn(TcpStream) -> Connection,
+    F: Fn(TcpStream, watch::Receiver<()>) -> Connection,
     Connection: Future<Output = ()> + Send + 'static,
 {
     let mut connections = JoinSet::new();
-    loop {
+    let (drain, drain_rx) = watch::channel(());
+    let mut signal = pin!(signal);
+    let result = loop {
         tokio::select! {
+            biased;
+            result = signal.as_mut() => break result,
             _ = connections.join_next(), if !connections.is_empty() => {}
-            (socket, _) = Listener::accept(&mut listener), if connections.len() < MAX_CONNECTIONS => {
-                connections.spawn(handle(socket));
+            (socket, _) = Listener::accept(&mut listener), if connections.len() < limit => {
+                connections.spawn(handle(socket, drain_rx.clone()));
             }
         }
+    };
+    drop(listener);
+    drain.send_replace(());
+    if timeout(SHUTDOWN_TIMEOUT, async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        connections.shutdown().await;
     }
+    result
 }
 
 fn bind_address(setting: &str, default: SocketAddr) -> io::Result<SocketAddr> {
