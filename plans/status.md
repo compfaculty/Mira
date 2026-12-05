@@ -14,6 +14,7 @@ Last updated: 2026-12-05.
 - M2-04 added supplied-certificate HTTPS to the scaffold and default reference app. [Verification](#m2-supplied-certificate-https)
 - M2-04 added an opt-in Let's Encrypt staging profile with locally verified HTTP-01 and renewal. [Verification](#m2-acme-http-01)
 - M2-04 added reverse-proxy HTTPS with a configured public origin and exact TCP-peer trust. [Verification](#m2-reverse-proxy-https)
+- M2-05 added QR-based authenticator enrollment and TOTP confirmation to the loopback reference app. [Verification](#m2-authenticator-enrollment)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -162,6 +163,25 @@ git diff --check
 
 The generated app built offline and passed the same proxy fixture as the reference app. The supplied-certificate suite passed all 24 startup-denial cases. The proxy layer uses the existing Axum package with the `original-uri` feature enabled. The dependency lock is unchanged. Live database and public ACME staging were outside this verification.
 
+## M2 authenticator enrollment
+
+Migration 0004 adds encrypted enrollment state for the reference app's opt-in `totp` feature. Starting enrollment requires a live session and the user's password. Confirmation reserves one of five attempts against the current setup, verifies the code, and atomically marks the factor verified with its accepted time step. The QR response is generated locally and marked `no-store`. Password-only sign-in remains in use pending the next authentication slice. [Enrollment setup](../README.md#enroll-an-authenticator-app)
+
+Fresh and 0003-upgraded databases passed the HTTP enrollment suite using the approved, digest-verified patched SurrealDB 4.0.1 binary in network-disabled Linux ARM64 containers. Tests rejected missing or superseded sessions, wrong passwords, foreign origins, cross-user confirmations, superseded setups, invalid codes, replay, and a sixth attempt. Exactly one of two concurrent valid confirmations activated the factor. An independent QR reader decoded the SVG and a separate TOTP implementation computed a successful confirmation from the scanned payload. A database fixture simulating an expired enrollment rejected confirmation with an otherwise valid code. The database stored ciphertext and the verification time step.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo +1.100.0 build --locked --offline -j 2 -p mira-reference-app --features totp
+python3 -B examples/reference-app/tests/totp_http.py
+git diff --check
+```
+
+Independent review found a protected SurrealQL binding and verified the transaction's response indexing. Both were corrected before the HTTP checks passed. The reviewer verified lockfile checksums for all 14 new registry archives and confirmed that existing package versions were retained. TOTP uses `totp-rs 6.0.0`, QR rendering uses `qrcode 0.14.1` with only SVG enabled, and encryption uses the existing AWS-LC AES-256-GCM implementation. Full advisory and license-policy checks remain open.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -192,3 +212,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-04 supplied-certificate HTTPS | [Startup denials, TLS transport, and independent review](#m2-supplied-certificate-https) | Scaffold and default reference app passed. ACME and proxy work remain open |
 | 2026-12-05 | M2-04 ACME HTTP-01 | [Pebble issuance, renewal, outage, expiry, and recovery](#m2-acme-http-01) | Local lifecycle verified. Public staging and production enablement remain open |
 | 2026-12-05 | M2-04 reverse-proxy HTTPS | [Proxy TLS, origin redirects, and header denials](#m2-reverse-proxy-https) | Local proxy verified. Public ACME staging remains open |
+| 2026-12-05 | M2-05 authenticator enrollment | [QR decode, valid-code activation, and denial paths](#m2-authenticator-enrollment) | Loopback enrollment verified. Second-factor sign-in and recovery remain open |

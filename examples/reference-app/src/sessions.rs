@@ -20,12 +20,26 @@ use crate::database::{self, HttpError, UNAVAILABLE};
 const HOST: &str = "127.0.0.1:3000";
 const ORIGIN: &str = "http://127.0.0.1:3000";
 const COOKIE: &str = "mira_reference_session";
-const UNAUTHORIZED: HttpError = (StatusCode::UNAUTHORIZED, "authentication required");
+pub(super) const UNAUTHORIZED: HttpError = (StatusCode::UNAUTHORIZED, "authentication required");
 
 #[derive(Clone)]
-struct LoginState {
-    db: Arc<Surreal<Client>>,
+pub(super) struct LoginState {
+    pub(super) db: Arc<Surreal<Client>>,
     next_attempt: Arc<Mutex<Instant>>,
+    #[cfg(feature = "totp")]
+    pub(super) enrollment_key: Arc<crate::totp::EnrollmentKey>,
+}
+
+impl LoginState {
+    pub(super) fn limit_password_attempt(&self) -> Result<(), HttpError> {
+        let mut next = self.next_attempt.lock().map_err(|_| UNAVAILABLE)?;
+        let now = Instant::now();
+        if now < *next {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "try again shortly"));
+        }
+        *next = now + Duration::from_secs(1);
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -45,31 +59,46 @@ impl FromRequestParts<Arc<Surreal<Client>>> for Principal {
         db: &Arc<Surreal<Client>>,
     ) -> Result<Self, Self::Rejection> {
         let token_hash = cookie_digest(&parts.headers)?.ok_or(UNAUTHORIZED)?;
-        let mut response = database::request(
-            db.query(
-                "SELECT VALUE owner FROM mira_session WHERE token_hash = $token_hash
-                 AND expires_at > time::now() AND owner.id != NONE LIMIT 1",
-            )
-            .bind(("token_hash", token_hash)),
-        )
-        .await?
-        .check()
-        .map_err(|_| UNAVAILABLE)?;
-        let owners: Vec<RecordId> = response.take(0).map_err(|_| UNAVAILABLE)?;
-        let owner = owners.into_iter().next().ok_or(UNAUTHORIZED)?;
-        Ok(Self(owner))
+        owner_for_token(db, token_hash).await.map(Self)
     }
 }
 
-pub(super) fn router(db: Arc<Surreal<Client>>) -> Router {
-    Router::new()
+pub(super) async fn owner_for_token(
+    db: &Surreal<Client>,
+    token_hash: String,
+) -> Result<RecordId, HttpError> {
+    let mut response = database::request(
+        db.query(
+            "SELECT VALUE owner FROM mira_session WHERE token_hash = $token_hash
+             AND expires_at > time::now() AND owner.id != NONE LIMIT 1",
+        )
+        .bind(("token_hash", token_hash)),
+    )
+    .await?
+    .check()
+    .map_err(|_| UNAVAILABLE)?;
+    let owners: Vec<RecordId> = response.take(0).map_err(|_| UNAVAILABLE)?;
+    owners.into_iter().next().ok_or(UNAUTHORIZED)
+}
+
+pub(super) fn router(
+    db: Arc<Surreal<Client>>,
+    #[cfg(feature = "totp")] enrollment_key: crate::totp::EnrollmentKey,
+) -> Router {
+    let app = Router::new()
         .route("/login", post(login))
-        .route("/logout", post(logout))
-        .layer(DefaultBodyLimit::max(4096))
+        .route("/logout", post(logout));
+    #[cfg(feature = "totp")]
+    let app = app
+        .route("/totp/enroll", post(crate::totp::start))
+        .route("/totp/enroll/confirm", post(crate::totp::confirm));
+    app.layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn(local_request))
         .with_state(LoginState {
             db,
             next_attempt: Arc::new(Mutex::new(Instant::now())),
+            #[cfg(feature = "totp")]
+            enrollment_key: Arc::new(enrollment_key),
         })
 }
 
@@ -113,14 +142,7 @@ async fn login(
     {
         return Err(UNAUTHORIZED);
     }
-    {
-        let mut next = state.next_attempt.lock().map_err(|_| UNAVAILABLE)?;
-        let now = Instant::now();
-        if now < *next {
-            return Err((StatusCode::TOO_MANY_REQUESTS, "try again shortly"));
-        }
-        *next = now + Duration::from_secs(1);
-    }
+    state.limit_password_attempt()?;
 
     let mut response = database::request(
         state
@@ -182,7 +204,7 @@ async fn logout(
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]))
 }
 
-fn cookie_digest(headers: &HeaderMap) -> Result<Option<String>, HttpError> {
+pub(super) fn cookie_digest(headers: &HeaderMap) -> Result<Option<String>, HttpError> {
     let mut token = None;
     for value in headers.get_all(header::COOKIE) {
         for pair in value.to_str().map_err(|_| UNAUTHORIZED)?.split(';') {

@@ -10,6 +10,8 @@ mod items;
 mod migrations;
 #[cfg(feature = "surrealdb")]
 mod sessions;
+#[cfg(feature = "totp")]
+mod totp;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {

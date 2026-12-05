@@ -159,6 +159,27 @@ To run the session denial-path test, provision synthetic users `alice` and `bob`
 python3 -B examples/reference-app/tests/session_http.py
 ```
 
+### Enroll an authenticator app
+
+Apply the reference database migrations through 0004, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
+
+```sh
+cargo run --locked -p mira-reference-app --features totp
+```
+
+Sign in and send your session cookie and `Origin: http://127.0.0.1:3000` on both requests.
+
+1. Send `POST /totp/enroll` with a JSON `password` field to verify your password again. The 201 response contains `enrollment_id`, a locally rendered `qr_svg`, and a manual `setup_key`. View the SVG locally and scan it with your authenticator, or enter the setup key. Treat both as credentials. The response uses `Cache-Control: no-store`.
+2. Send `POST /totp/enroll/confirm` with the `enrollment_id` and the six-digit `code` as JSON strings. A valid code activates the factor and returns 204. Invalid codes return 422. Pending enrollment expires after five minutes or five confirmation attempts. Start again with your password if it expires or you sign in again.
+
+An active factor rejects re-enrollment. This slice verifies and stores the enrolled factor. Sign-in still uses the password session flow until second-factor sign-in and recovery are implemented.
+
+Run the enrollment regression with the same synthetic `alice` and `bob` fixture used by the session test.
+
+```sh
+python3 -B examples/reference-app/tests/totp_http.py
+```
+
 ## Development
 
 CI checks formatting, runs Clippy with warnings denied, and runs locked workspace tests on Ubuntu. Run the same checks locally.

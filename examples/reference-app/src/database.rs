@@ -20,6 +20,8 @@ pub(super) type HttpError = (StatusCode, &'static str);
 pub(super) const UNAVAILABLE: HttpError = (StatusCode::SERVICE_UNAVAILABLE, "database unavailable");
 
 pub(super) async fn router() -> io::Result<Router> {
+    #[cfg(feature = "totp")]
+    let enrollment_key = crate::totp::EnrollmentKey::from_env()?;
     let password = required_env("MIRA_REFERENCE_DB_PASSWORD")?;
     let db = connect(Record {
         namespace: DATABASE.into(),
@@ -33,7 +35,11 @@ pub(super) async fn router() -> io::Result<Router> {
     let db = Arc::new(db);
     Ok(readiness_router(db.clone())
         .merge(crate::items::router(db.clone()))
-        .merge(crate::sessions::router(db)))
+        .merge(crate::sessions::router(
+            db,
+            #[cfg(feature = "totp")]
+            enrollment_key,
+        )))
 }
 
 pub(super) async fn request<T>(

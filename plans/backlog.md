@@ -21,7 +21,7 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M2-02 | M2 | Auth/policy and secure defaults — in progress | Loopback sessions and owner-based CRUD passed denial-path tests. Production authentication and policy remain open. [Evidence](status.md#m2-reference-sessions-and-authorization) |
 | M2-03 | M2 | CLI/scaffold verification — done | Generated minimal app builds offline and serves liveness on loopback. [Verification](status.md#m2-minimal-app-scaffold) |
 | M2-04 | M2 | [Built-in HTTPS](../docs/specs/web-foundations.md#https) — in progress | Supplied certificates, the local ACME lifecycle, and reverse-proxy forwarding and redirects are verified. Public Let's Encrypt staging and production enablement remain open. [Proxy verification](status.md#m2-reverse-proxy-https) · [ACME verification](status.md#m2-acme-http-01) |
-| M2-05 | M2 | [Authenticator-app two-factor authentication](../docs/specs/web-foundations.md#user-authentication) | Built-in QR enrollment, login and recovery work in the scaffold. Replay, brute force, partial-session access and recovery-code reuse are denied. |
+| M2-05 | M2 | [Authenticator-app two-factor authentication](../docs/specs/web-foundations.md#user-authentication) — in progress | QR enrollment and TOTP confirmation in the loopback reference app. Second-factor sign-in, recovery, admin policy, and scaffold integration remain open. [Enrollment verification](status.md#m2-authenticator-enrollment) |
 | M3-01 | M3 | Admin metadata registration | Explicit model descriptor validated |
 | M3-02 | M3 | Admin list/forms/mutations | CRUD/search/pagination with audit and policy |
 | M4-01 | M4 | Durable job contract | Retry, lease, idempotency and restart tests |
