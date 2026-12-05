@@ -67,6 +67,25 @@ curl --fail --cacert /path/to/local-ca.pem https://127.0.0.1:3443/healthz
 
 Mira checks the chain, validity dates, server identity, and key match before opening a listener. A rejected configuration exits with an error. Restart the app after replacing certificate files. With no HTTPS settings, select `MIRA_HTTP_MODE=loopback` or omit the mode to serve development HTTP on `127.0.0.1:3000`. The SurrealDB reference profile supports loopback HTTP only.
 
+### Try automatic certificates with Let's Encrypt staging
+
+Enable the `acme` Cargo feature and select `MIRA_HTTP_MODE=acme`. On Unix, create a state directory owned by the app account with mode `0700`. Point a DNS name you control at the host and route public TCP 80 and 443 to Mira. The app listens on `0.0.0.0:80` and `0.0.0.0:443` by default. Set `MIRA_ACME_HTTP_BIND` and `MIRA_HTTPS_BIND` if your host forwards those public ports to unprivileged local ports. [Let's Encrypt HTTP-01](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
+
+After accepting the subscriber terms, run the app with the staging issuer roots in a PEM bundle. Apply that trust bundle only to the test client and app. [Let's Encrypt staging environment](https://letsencrypt.org/docs/staging-environment/)
+
+```sh
+MIRA_HTTP_MODE=acme \
+MIRA_ACME_ACCEPT_TOS=1 \
+MIRA_TLS_SERVER_NAME=app.example.org \
+MIRA_TLS_CA=/path/to/staging-roots.pem \
+MIRA_ACME_STATE_DIR=/path/to/private-acme-state \
+cargo run --locked -p mira-reference-app --features acme
+```
+
+Replace `app.example.org` with your DNS name. For a generated app, run `cargo run --locked --features acme` from that project. Before issuance, HTTP only answers the pending challenge. With a valid certificate it redirects other requests to the configured HTTPS hostname. The app reuses its saved account and certificate after restart. Renewal retries leave the current certificate in service until expiry. At expiry, Mira ends TLS connections and stops redirecting HTTP until a verified replacement is available.
+
+This mode targets staging. Public staging validation with an operator-owned hostname is required before enabling production issuance.
+
 ### SurrealDB reference profile
 
 On Linux ARM64, set `MIRA_SURREAL_BIN` to the retained executable from ADR 0004. Verify its SHA-256 before starting it. Supply `SURREAL_USER` and `SURREAL_PASS` through your local secret manager for the operator account.

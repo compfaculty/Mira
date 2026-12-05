@@ -1,18 +1,30 @@
+#[cfg(all(feature = "acme", unix))]
+mod acme;
 mod tls;
 
 use std::{
-    env, io,
+    env,
+    future::Future,
+    io,
     net::{Ipv4Addr, SocketAddr},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use axum::{Router, serve::Listener};
-use hyper::server::conn::http1;
+use hyper::{
+    server::conn::http1,
+    service::{Service, service_fn},
+};
 use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
-use tokio::{net::TcpListener, task::JoinSet, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::{TcpListener, TcpStream},
+    task::JoinSet,
+    time::sleep,
+};
 use tokio_rustls::TlsAcceptor;
 
 const HTTPS_SETTINGS: &[&str] = &[
@@ -22,6 +34,11 @@ const HTTPS_SETTINGS: &[&str] = &[
     "MIRA_TLS_SERVER_NAME",
     "MIRA_HTTPS_BIND",
 ];
+const ACME_SETTINGS: &[&str] = &[
+    "MIRA_ACME_STATE_DIR",
+    "MIRA_ACME_HTTP_BIND",
+    "MIRA_ACME_ACCEPT_TOS",
+];
 const MAX_CONNECTIONS: usize = 256;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,7 +47,14 @@ const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
 /// A validated listener configuration for a Mira application.
 pub struct Server {
     address: SocketAddr,
-    tls: Option<TlsAcceptor>,
+    transport: Transport,
+}
+
+enum Transport {
+    Loopback,
+    Supplied(TlsAcceptor),
+    #[cfg(all(feature = "acme", unix))]
+    Acme(Box<acme::Config>),
 }
 
 impl Server {
@@ -41,31 +65,39 @@ impl Server {
     /// `MIRA_TLS_CA` can replace the bundled public roots with a private CA bundle.
     /// `MIRA_HTTPS_BIND` defaults to `127.0.0.1:3443`.
     /// Loopback mode binds to `127.0.0.1:3000` and rejects HTTPS settings.
+    ///
+    /// On Unix, the `acme` feature enables `MIRA_HTTP_MODE=acme` for Let's Encrypt
+    /// staging with `MIRA_TLS_SERVER_NAME`, `MIRA_TLS_CA`, `MIRA_ACME_STATE_DIR`,
+    /// and `MIRA_ACME_ACCEPT_TOS=1`.
     pub fn from_env() -> io::Result<Self> {
         let mode = env::var_os("MIRA_HTTP_MODE");
         match mode.as_deref().and_then(|value| value.to_str()) {
             None if mode.is_none() => Self::loopback(),
             Some("loopback") => Self::loopback(),
             Some("https") => {
-                let address = match env::var("MIRA_HTTPS_BIND") {
-                    Ok(value) => value
-                        .parse()
-                        .map_err(|_| invalid("invalid MIRA_HTTPS_BIND"))?,
-                    Err(env::VarError::NotPresent) => (Ipv4Addr::LOCALHOST, 3443).into(),
-                    Err(env::VarError::NotUnicode(_)) => {
-                        return Err(invalid("invalid MIRA_HTTPS_BIND"));
-                    }
-                };
+                if ACME_SETTINGS.iter().any(|name| env::var_os(name).is_some()) {
+                    return Err(invalid("ACME settings require MIRA_HTTP_MODE=acme"));
+                }
                 Ok(Self {
-                    address,
-                    tls: Some(tls::from_env()?),
+                    address: bind_address("MIRA_HTTPS_BIND", (Ipv4Addr::LOCALHOST, 3443).into())?,
+                    transport: Transport::Supplied(tls::from_env()?),
                 })
             }
-            _ => Err(invalid("MIRA_HTTP_MODE must be loopback or https")),
+            #[cfg(all(feature = "acme", unix))]
+            Some("acme") => Ok(Self {
+                address: bind_address("MIRA_HTTPS_BIND", (Ipv4Addr::UNSPECIFIED, 443).into())?,
+                transport: Transport::Acme(Box::new(acme::Config::from_env()?)),
+            }),
+            #[cfg(not(all(feature = "acme", unix)))]
+            Some("acme") => Err(invalid("ACME requires the acme feature on Unix")),
+            _ => Err(invalid("MIRA_HTTP_MODE must be loopback, https, or acme")),
         }
     }
 
     fn loopback() -> io::Result<Self> {
+        if ACME_SETTINGS.iter().any(|name| env::var_os(name).is_some()) {
+            return Err(invalid("ACME settings require MIRA_HTTP_MODE=acme"));
+        }
         if HTTPS_SETTINGS
             .iter()
             .any(|name| env::var_os(name).is_some())
@@ -74,43 +106,124 @@ impl Server {
         }
         Ok(Self {
             address: (Ipv4Addr::LOCALHOST, 3000).into(),
-            tls: None,
+            transport: Transport::Loopback,
         })
     }
 
     /// Returns whether this server uses direct TLS.
     pub fn is_https(&self) -> bool {
-        self.tls.is_some()
+        !matches!(self.transport, Transport::Loopback)
     }
 
     /// Opens the configured listener and serves the router.
     pub async fn serve(self, app: Router) -> io::Result<()> {
         let listener = TcpListener::bind(self.address).await?;
-        if let Some(tls) = self.tls {
-            serve_https(listener, tls, app).await
-        } else {
-            axum::serve(listener, app).await
+        match self.transport {
+            Transport::Loopback => axum::serve(listener, app).await,
+            Transport::Supplied(tls) => {
+                serve_https(listener, || Some((tls.clone(), None)), app).await
+            }
+            #[cfg(all(feature = "acme", unix))]
+            Transport::Acme(config) => config.serve(listener, app).await,
         }
     }
 }
 
-async fn serve_https(mut listener: TcpListener, acceptor: TlsAcceptor, app: Router) -> ! {
+async fn serve_https(
+    listener: TcpListener,
+    identity: impl Fn() -> Option<(TlsAcceptor, Option<SystemTime>)>,
+    app: Router,
+) -> ! {
+    serve_connections(listener, |socket| {
+        let identity = identity();
+        let app = app.clone();
+        async move {
+            let Some((acceptor, expires)) = identity else {
+                return;
+            };
+            let budget = remaining(expires, HANDSHAKE_TIMEOUT);
+            if let Some(Ok(stream)) = within(budget, acceptor.accept(socket)).await {
+                serve_http1(stream, app, expires).await;
+            }
+        }
+    })
+    .await
+}
+
+fn remaining(expires: Option<SystemTime>, limit: Duration) -> Duration {
+    expires.map_or(limit, |expires| {
+        expires
+            .duration_since(SystemTime::now())
+            .unwrap_or_default()
+            .min(limit)
+    })
+}
+
+async fn serve_http1<IO>(io: IO, app: Router, expires: Option<SystemTime>)
+where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT);
+    let service = TowerToHyperService::new(app);
+    let guarded = service_fn(move |request| {
+        let service = service.clone();
+        async move {
+            // Recheck wall time in case the clock moved after setting the monotonic deadline.
+            if expires.is_some_and(|expires| SystemTime::now() >= expires) {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "TLS certificate expired",
+                ));
+            }
+            Ok(service
+                .call(request)
+                .await
+                .unwrap_or_else(|never| match never {}))
+        }
+    });
+    let _ = within(
+        remaining(expires, CONNECTION_TIMEOUT),
+        http.serve_connection(TokioIo::new(io), guarded),
+    )
+    .await;
+}
+
+async fn within<F: Future>(budget: Duration, future: F) -> Option<F::Output> {
+    if budget.is_zero() {
+        return None;
+    }
+    tokio::select! {
+        biased;
+        _ = sleep(budget) => None,
+        result = future => Some(result),
+    }
+}
+
+async fn serve_connections<F, Connection>(mut listener: TcpListener, handle: F) -> !
+where
+    F: Fn(TcpStream) -> Connection,
+    Connection: Future<Output = ()> + Send + 'static,
+{
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             _ = connections.join_next(), if !connections.is_empty() => {}
             (socket, _) = Listener::accept(&mut listener), if connections.len() < MAX_CONNECTIONS => {
-                let acceptor = acceptor.clone();
-                let service = TowerToHyperService::new(app.clone());
-                connections.spawn(async move {
-                    if let Ok(Ok(stream)) = timeout(HANDSHAKE_TIMEOUT, acceptor.accept(socket)).await {
-                        let mut http = http1::Builder::new();
-                        http.timer(TokioTimer::new()).header_read_timeout(HEADER_TIMEOUT);
-                        let _ = timeout(CONNECTION_TIMEOUT, http.serve_connection(TokioIo::new(stream), service)).await;
-                    }
-                });
+                connections.spawn(handle(socket));
             }
         }
+    }
+}
+
+fn bind_address(setting: &str, default: SocketAddr) -> io::Result<SocketAddr> {
+    match env::var(setting) {
+        Ok(value) => value
+            .parse()
+            .map_err(|_| invalid(&format!("invalid {setting}"))),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(env::VarError::NotUnicode(_)) => Err(invalid(&format!("invalid {setting}"))),
     }
 }
 

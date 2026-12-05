@@ -12,6 +12,7 @@ Last updated: 2026-12-05.
 - M2-02 started with session authentication and owner-based authorization for the reference app's CRUD routes. [Verification](#m2-reference-sessions-and-authorization)
 - M2-03 delivered an offline-capable CLI scaffold for a minimal loopback app. [Verification](#m2-minimal-app-scaffold)
 - M2-04 added supplied-certificate HTTPS to the scaffold and default reference app. [Verification](#m2-supplied-certificate-https)
+- M2-04 added an opt-in Let's Encrypt staging profile with locally verified HTTP-01 and renewal. [Verification](#m2-acme-http-01)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -120,6 +121,26 @@ The same HTTPS suite ran against the generated app after an independent offline 
 
 Independent review identified permissive PEM parsing and listener shutdown on a connection-task panic. The implementation now checks PEM envelopes before decoding and reaps failed connection tasks without stopping the listener. The reviewer retested the PEM rejection paths and reported no remaining blocking findings. The lockfile adds dependency edges to existing versions only. Cached archives for the HTTP, TLS, native crypto, roots, and zeroization packages matched the lockfile checksums. The default build now activates the AWS-LC native build. Cargo audit, deny, and vet were unavailable in the local toolchain. ACME issuance and renewal and reverse-proxy forwarding remain open.
 
+## M2 ACME HTTP-01
+
+The opt-in `acme` feature supports Let's Encrypt staging for a single Unix host and one DNS hostname. The account and verified certificate/key pair use separate atomic records with mode `0600` in an exclusively locked directory with mode `0700`. The ACME HTTPS client restricts requests to the configured directory authority. Public staging with an operator-owned hostname is pending and gates production enablement. [Operator setup](../README.md#try-automatic-certificates-with-lets-encrypt-staging)
+
+The ARM64 macOS fixture used pinned Rust 1.100.0 and the digest-verified Pebble v2.10.3 and DNS test binaries from the upstream release. It performed real HTTP-01 through loopback for a synthetic hostname. The test verified challenge-only HTTP before issuance, an origin-pinned redirect, cached reuse after restart, live renewal with an unchanged account, and service with the existing valid certificate during CA failure. At expiry, a client without certificate verification could not complete a TLS handshake, an established keep-alive connection closed, and HTTP redirects stopped. A later retry installed a verified certificate and restored HTTPS. [Fixture release](https://github.com/letsencrypt/pebble/releases/tag/v2.10.3)
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --locked --offline --features mira-reference-app/acme -j 2
+cargo test --locked --offline -p mira-reference-app --features acme,surrealdb -j 2
+python3 -B crates/mira/tests/acme.py /path/to/pebble /path/to/pebble-challtestsrv
+python3 -B crates/mira/tests/https.py target/debug/mira-reference-app
+```
+
+A freshly generated app resolved and checked the ACME feature offline. The supplied-certificate suite passed all 24 startup denial cases and its TLS transport checks.
+
+Independent review found a watch-lock deadlock on expiry and an unintended trust-root downgrade during initial dependency resolution. Expiry now drops the read guard before updating the certificate state, and the lockfile preserves every pre-existing version. The review verified archive hashes for the 23 added package versions. The ACME feature pins `instant-acme 0.8.5` (Apache-2.0) for protocol and account handling and `x509-parser 0.18.1` (MIT or Apache-2.0) for certificate validity dates. Automatic full advisory, license-policy, and vet checks remain open. [Client release](https://github.com/djc/instant-acme/releases/tag/0.8.5)
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -148,3 +169,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-02 reference sessions and CRUD authorization | [Session, ownership, and denial-path verification](#m2-reference-sessions-and-authorization) | Loopback reference profile passed. Production auth remains open |
 | 2026-12-05 | M2-03 minimal app scaffold | [Offline build, input checks, and HTTP smoke](#m2-minimal-app-scaffold) | Generated project built and served liveness |
 | 2026-12-05 | M2-04 supplied-certificate HTTPS | [Startup denials, TLS transport, and independent review](#m2-supplied-certificate-https) | Scaffold and default reference app passed. ACME and proxy work remain open |
+| 2026-12-05 | M2-04 ACME HTTP-01 | [Pebble issuance, renewal, outage, expiry, and recovery](#m2-acme-http-01) | Local lifecycle verified. Public staging and production enablement remain open |

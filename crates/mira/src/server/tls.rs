@@ -29,47 +29,61 @@ pub(super) fn from_env() -> io::Result<TlsAcceptor> {
         .ok_or_else(|| invalid("MIRA_TLS_SERVER_NAME must be a DNS name or IP address"))?;
     let chain = certificates(&required_file("MIRA_TLS_CERT")?, "MIRA_TLS_CERT")?;
     let roots = match env::var_os("MIRA_TLS_CA") {
-        Some(path) => {
-            let mut roots = RootCertStore::empty();
-            for cert in certificates(&path, "MIRA_TLS_CA")? {
-                roots
-                    .add(cert)
-                    .map_err(|_| invalid("invalid certificate in MIRA_TLS_CA"))?;
-            }
-            roots
-        }
-        None => RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        },
+        Some(path) => trust_roots(&path, "MIRA_TLS_CA")?,
+        None => public_roots(),
     };
+    let key_pem = read_pem(&required_file("MIRA_TLS_KEY")?, "MIRA_TLS_KEY")?;
+    validated_acceptor(chain, &key_pem, &name, &roots)
+}
+
+pub(super) fn public_roots() -> RootCertStore {
+    RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    }
+}
+
+pub(super) fn trust_roots(path: &OsStr, setting: &str) -> io::Result<RootCertStore> {
+    let mut roots = RootCertStore::empty();
+    for cert in certificates(path, setting)? {
+        roots
+            .add(cert)
+            .map_err(|_| invalid(&format!("invalid certificate in {setting}")))?;
+    }
+    Ok(roots)
+}
+
+pub(super) fn validated_acceptor(
+    chain: Vec<CertificateDer<'static>>,
+    key_pem: &[u8],
+    name: &ServerName<'_>,
+    roots: &RootCertStore,
+) -> io::Result<TlsAcceptor> {
     let provider = Arc::new(aws_lc_rs::default_provider());
     let (leaf, intermediates) = chain
         .split_first()
         .ok_or_else(|| invalid("MIRA_TLS_CERT is empty"))?;
     let leaf = ParsedCertificate::try_from(leaf)
         .map_err(|_| invalid("invalid leaf certificate in MIRA_TLS_CERT"))?;
-    verify_server_name(&leaf, &name)
+    verify_server_name(&leaf, name)
         .map_err(|_| invalid("certificate does not match MIRA_TLS_SERVER_NAME"))?;
     verify_server_cert_signed_by_trust_anchor(
         &leaf,
-        &roots,
+        roots,
         intermediates,
         UnixTime::now(),
         provider.signature_verification_algorithms.all,
     )
     .map_err(|_| invalid("MIRA_TLS_CERT has no valid server chain to a configured trust root"))?;
 
-    let key_path = required_file("MIRA_TLS_KEY")?;
-    let key_pem = read_pem(&key_path, "MIRA_TLS_KEY")?;
     let invalid_key = || invalid("MIRA_TLS_KEY must contain one supported PEM private key");
     if pem_block_count(
-        &key_pem,
+        key_pem,
         &[b"PRIVATE KEY", b"EC PRIVATE KEY", b"RSA PRIVATE KEY"],
     ) != Some(1)
     {
         return Err(invalid_key());
     }
-    let key = PrivateKeyDer::from_pem_slice(&key_pem).map_err(|_| invalid_key())?;
+    let key = PrivateKeyDer::from_pem_slice(key_pem).map_err(|_| invalid_key())?;
     let pair = provider
         .key_provider
         .load_private_key(key)
@@ -88,7 +102,7 @@ pub(super) fn from_env() -> io::Result<TlsAcceptor> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
-fn required_file(name: &str) -> io::Result<OsString> {
+pub(super) fn required_file(name: &str) -> io::Result<OsString> {
     env::var_os(name)
         .filter(|path| !path.is_empty())
         .ok_or_else(|| invalid(&format!("{name} must name a PEM file")))
@@ -96,9 +110,16 @@ fn required_file(name: &str) -> io::Result<OsString> {
 
 fn certificates(path: &OsStr, setting: &str) -> io::Result<Vec<CertificateDer<'static>>> {
     let pem = read_pem(path, setting)?;
+    parse_certificates(&pem, setting)
+}
+
+pub(super) fn parse_certificates(
+    pem: &[u8],
+    setting: &str,
+) -> io::Result<Vec<CertificateDer<'static>>> {
     let invalid_pem = || invalid(&format!("{setting} must contain valid PEM certificates"));
-    let count = pem_block_count(&pem, &[b"CERTIFICATE"]).ok_or_else(invalid_pem)?;
-    let certificates = CertificateDer::pem_slice_iter(&pem)
+    let count = pem_block_count(pem, &[b"CERTIFICATE"]).ok_or_else(invalid_pem)?;
+    let certificates = CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| invalid_pem())?;
     if count == 0

@@ -13,6 +13,8 @@ Verify supplied-certificate, ACME and reverse-proxy deployments end to end using
 
 The supplied-certificate profile checks the PEM files, chain to a configured trust root, validity at startup, server name, and key consistency before binding. It serves HTTP/1.1 over TLS. It limits simultaneous connections to 256, TLS negotiation to 5 seconds, header reads to 10 seconds, and HTTP connections to 120 seconds after negotiation. Certificate replacement requires a process restart. Startup verification leaves revocation checking and later certificate expiry enforcement to clients. [Operator setup](../../README.md#serve-https-with-your-certificates)
 
+The opt-in ACME profile targets Let's Encrypt staging on Unix. It uses HTTP-01 for one hostname, keeps the ACME account and certificate/key records in a private state directory, and renews after two-thirds of the certificate lifetime. Failed attempts back off from 30 seconds up to 15 minutes. Only a verified, persisted replacement takes over. The earlier of the chain's expiry times bounds active TLS handshakes and connections. After expiry the app continues challenge serving and renewal attempts. [Operator setup](../../README.md#try-automatic-certificates-with-lets-encrypt-staging)
+
 ## User authentication
 
 - Ship reusable sign-in and sign-out flows with secure password hashing, session expiry and revocation, CSRF protection and session ID rotation on completed login.
