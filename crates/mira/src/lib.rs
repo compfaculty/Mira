@@ -4,6 +4,10 @@
 
 use axum::{Router, routing::get};
 
+mod server;
+
+pub use server::Server;
+
 /// Returns a router with a process liveness endpoint at `GET /healthz`.
 ///
 /// This endpoint returns a static response and does not check dependencies.

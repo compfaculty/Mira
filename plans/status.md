@@ -11,6 +11,7 @@ Last updated: 2026-12-05.
 - Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
 - M2-02 started with session authentication and owner-based authorization for the reference app's CRUD routes. [Verification](#m2-reference-sessions-and-authorization)
 - M2-03 delivered an offline-capable CLI scaffold for a minimal loopback app. [Verification](#m2-minimal-app-scaffold)
+- M2-04 added supplied-certificate HTTPS to the scaffold and default reference app. [Verification](#m2-supplied-certificate-https)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -97,6 +98,28 @@ python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
 
 The smoke test rejected invalid names, a missing dependency path, and an existing symlink. It preserved edits to a generated manifest and left the parent Cargo workspace unchanged. The generated app resolved its lockfile from the local cache, built offline, and returned HTTP 200 with the body `ok` from `GET /healthz`. The HTTP check required permission for loopback networking. Broad supply-chain audits were outside this check.
 
+## M2 supplied-certificate HTTPS
+
+The generated app and the default reference app load and validate the PEM chain, trust root, validity dates, server name, and private key before opening a listener. TLS is required on the HTTPS socket. The SurrealDB reference profile rejects HTTPS before initializing the database because its sessions and origin checks are specific to loopback HTTP. [Operator setup](../README.md#serve-https-with-your-certificates)
+
+Rust 1.100.0 on ARM64 macOS passed these checks.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo build --locked --offline -j 2 -p mira-reference-app -p mira-cli
+cargo test --locked --offline -j 2 -p mira-reference-app --features surrealdb
+python3 -B crates/mira/tests/https.py target/debug/mira-reference-app
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+git diff --check
+```
+
+The same HTTPS suite ran against the generated app after an independent offline lockfile resolution and build. Both binaries rejected 24 configurations before binding, including malformed PEM, mixed certificate and key blocks, mismatched keys, untrusted or incomplete chains, out-of-date certificates, and wrong names. A trusted private root and intermediate produced HTTP 200 with body `ok` over TLS. The suite also checked plaintext rejection, concurrent handshakes, and timeout of an unfinished handshake. A separate invocation of the `surrealdb` binary rejected a valid TLS configuration without starting the database connection. A live database was outside this test.
+
+Independent review identified permissive PEM parsing and listener shutdown on a connection-task panic. The implementation now checks PEM envelopes before decoding and reaps failed connection tasks without stopping the listener. The reviewer retested the PEM rejection paths and reported no remaining blocking findings. The lockfile adds dependency edges to existing versions only. Cached archives for the HTTP, TLS, native crypto, roots, and zeroization packages matched the lockfile checksums. The default build now activates the AWS-LC native build. Cargo audit, deny, and vet were unavailable in the local toolchain. ACME issuance and renewal and reverse-proxy forwarding remain open.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -124,3 +147,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-04 | M2-01 versioned migrations and CRUD | [Fresh, upgrade, rollback, and HTTP verification](#m2-reference-migrations-and-crud) | Reference app acceptance passed |
 | 2026-12-05 | M2-02 reference sessions and CRUD authorization | [Session, ownership, and denial-path verification](#m2-reference-sessions-and-authorization) | Loopback reference profile passed. Production auth remains open |
 | 2026-12-05 | M2-03 minimal app scaffold | [Offline build, input checks, and HTTP smoke](#m2-minimal-app-scaffold) | Generated project built and served liveness |
+| 2026-12-05 | M2-04 supplied-certificate HTTPS | [Startup denials, TLS transport, and independent review](#m2-supplied-certificate-https) | Scaffold and default reference app passed. ACME and proxy work remain open |

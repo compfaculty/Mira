@@ -1,11 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::{
-    io,
-    net::{Ipv4Addr, SocketAddrV4},
-};
-
-use tokio::net::TcpListener;
+use std::io;
 
 #[cfg(feature = "surrealdb")]
 mod database;
@@ -29,11 +24,17 @@ async fn main() -> io::Result<()> {
         ));
     }
 
+    let server = mira::Server::from_env()?;
+    #[cfg(feature = "surrealdb")]
+    if server.is_https() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the SurrealDB reference profile requires loopback HTTP",
+        ));
+    }
     let app = mira::router();
     #[cfg(feature = "surrealdb")]
     let app = app.merge(database::router().await?);
 
-    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 3000);
-    let listener = TcpListener::bind(address).await?;
-    axum::serve(listener, app).await
+    server.serve(app).await
 }

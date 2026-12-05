@@ -11,6 +11,8 @@ Target scope for M2. Select and review maintained TLS, ACME, password hashing, T
 
 Verify supplied-certificate, ACME and reverse-proxy deployments end to end using synthetic certificates and a disposable ACME service. Cover cold start, certificate reuse after restart, live renewal, renewal failure and expiry, invalid key pairs, redirects and spoofed forwarding headers. Verify the public issuance path against [Let's Encrypt staging](https://letsencrypt.org/docs/staging-environment/) before enabling the production endpoint.
 
+The supplied-certificate profile checks the PEM files, chain to a configured trust root, validity at startup, server name, and key consistency before binding. It serves HTTP/1.1 over TLS. It limits simultaneous connections to 256, TLS negotiation to 5 seconds, header reads to 10 seconds, and HTTP connections to 120 seconds after negotiation. Certificate replacement requires a process restart. Startup verification leaves revocation checking and later certificate expiry enforcement to clients. [Operator setup](../../README.md#serve-https-with-your-certificates)
+
 ## User authentication
 
 - Ship reusable sign-in and sign-out flows with secure password hashing, session expiry and revocation, CSRF protection and session ID rotation on completed login.

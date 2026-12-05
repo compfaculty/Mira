@@ -18,3 +18,9 @@ Date: 2026-12-02. Severity is the consequence for adoption if the risk materiali
 | M0-R12 | Medium | Axum library test on Rust 1.100 failed an expected diagnostic type-name assertion. Remaining 315 library tests passed. | Web maintainer reviews a compatible upstream patch or toolchain before adopting a mandatory upstream check at M1. Verify Mira's own observable HTTP contract. | Open |
 
 Sources and commands are in the [baseline report](baseline-report.md), [dependency inventory](dependency-inventory.md), and [Infinity report](infinity-report.md).
+
+## M2 web foundations
+
+| ID | Severity | Exposure and evidence | Mitigation and responsible role | State |
+|---|---|---|---|---|
+| M2-R01 | Medium | Direct HTTPS validates certificate files at startup. A running app keeps its loaded certificate until restart. Clients continue to enforce certificate validity and trust. | The operator replaces certificate files and restarts before expiry. M2-04 tracks live ACME renewal and fail-closed expiry handling. [HTTPS specification](../specs/web-foundations.md#https) | Startup verified. Live renewal and expiry handling open |

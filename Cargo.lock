@@ -1452,8 +1452,14 @@ name = "mira"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hyper",
+ "hyper-util",
+ "rustls",
  "tokio",
+ "tokio-rustls",
  "tower",
+ "webpki-roots 1.0.12",
+ "zeroize",
 ]
 
 [[package]]

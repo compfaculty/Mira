@@ -46,6 +46,27 @@ The generated app serves the same `/healthz` endpoint on port 3000. Stop the ref
 
 `mira new` creates a new directory in the current working directory and refuses existing destinations. Use a name of up to 64 lowercase ASCII letters, digits, or hyphens, beginning with a letter. Cargo reserves `build`, `deps`, `examples`, and `incremental`. A filesystem error after directory creation can leave a partial scaffold. Inspect that directory before retrying.
 
+### Serve HTTPS with your certificates
+
+Use direct HTTPS in the generated app or the default reference app. Supply a PEM chain with the server certificate first and any intermediates after it, and one unencrypted PEM private key readable only by the service account. Use the DNS name or IP address that clients will request and that appears in the certificate's subject alternative names.
+
+```sh
+MIRA_HTTP_MODE=https \
+MIRA_TLS_CERT=/path/to/fullchain.pem \
+MIRA_TLS_KEY=/path/to/privkey.pem \
+MIRA_TLS_SERVER_NAME=127.0.0.1 \
+MIRA_TLS_CA=/path/to/local-ca.pem \
+cargo run --locked -p mira-reference-app
+```
+
+For a generated app, run `cargo run --locked` from its project directory. The example uses a private CA and a certificate for the loopback IP. Omit `MIRA_TLS_CA` to validate the chain against the bundled public trust roots. Set `MIRA_HTTPS_BIND` to a socket address to change the default bind of `127.0.0.1:3443`.
+
+```sh
+curl --fail --cacert /path/to/local-ca.pem https://127.0.0.1:3443/healthz
+```
+
+Mira checks the chain, validity dates, server identity, and key match before opening a listener. A rejected configuration exits with an error. Restart the app after replacing certificate files. With no HTTPS settings, select `MIRA_HTTP_MODE=loopback` or omit the mode to serve development HTTP on `127.0.0.1:3000`. The SurrealDB reference profile supports loopback HTTP only.
+
 ### SurrealDB reference profile
 
 On Linux ARM64, set `MIRA_SURREAL_BIN` to the retained executable from ADR 0004. Verify its SHA-256 before starting it. Supply `SURREAL_USER` and `SURREAL_PASS` through your local secret manager for the operator account.

@@ -10,4 +10,4 @@ publish = false
 [dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 mira = { path = @MIRA_PATH@ }
-tokio = { version = "=1.54.1", default-features = false, features = ["macros", "net", "rt"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["macros", "rt"] }

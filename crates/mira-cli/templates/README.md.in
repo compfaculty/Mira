@@ -16,3 +16,9 @@ curl --fail http://127.0.0.1:3000/healthz
 ```
 
 The manifest points to the local Mira checkout used during generation. Update that path if you move the checkout.
+
+## Direct HTTPS
+
+Set `MIRA_HTTP_MODE=https`, `MIRA_TLS_CERT` to the leaf-first PEM chain, and `MIRA_TLS_KEY` to the matching unencrypted PEM key. Set `MIRA_TLS_SERVER_NAME` to the certificate's DNS name or IP address. If a private CA issued the certificate, set `MIRA_TLS_CA` to its PEM trust bundle. The default bind is `127.0.0.1:3443`. Override it with `MIRA_HTTPS_BIND`.
+
+Run the same Cargo command with those settings. Mira validates the certificate before opening the HTTPS listener and exits if validation fails. Restart after replacing the certificate files.
