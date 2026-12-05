@@ -21,6 +21,22 @@ const HOST: &str = "127.0.0.1:3000";
 const ORIGIN: &str = "http://127.0.0.1:3000";
 const COOKIE: &str = "mira_reference_session";
 pub(super) const UNAUTHORIZED: HttpError = (StatusCode::UNAUTHORIZED, "authentication required");
+pub(super) type SessionResponse = (StatusCode, [(header::HeaderName, HeaderValue); 1]);
+
+const ISSUE_SESSION: &str = "
+BEGIN;
+LET $enrollment = SELECT VALUE enrollment_id FROM ONLY $factor WHERE verified_at != NONE;
+IF $enrollment != NONE AND !$totp_enabled {
+    NONE
+} ELSE {
+    LET $pending = $enrollment != NONE;
+    UPSERT ONLY $session_id SET owner = $owner, token_hash = $token_hash,
+        expires_at = time::now() + (IF $pending { 5m } ELSE { 30m }),
+        totp_enrollment_id = $enrollment, pending_attempts = IF $pending { 0 } ELSE { NONE };
+    $pending
+};
+COMMIT;";
+const ISSUE_DECISION: usize = 2;
 
 #[derive(Clone)]
 pub(super) struct LoginState {
@@ -70,7 +86,10 @@ pub(super) async fn owner_for_token(
     let mut response = database::request(
         db.query(
             "SELECT VALUE owner FROM mira_session WHERE token_hash = $token_hash
-             AND expires_at > time::now() AND owner.id != NONE LIMIT 1",
+             AND expires_at > time::now() AND owner.id != NONE AND pending_attempts = NONE
+             AND totp_enrollment_id = (SELECT VALUE enrollment_id
+                 FROM ONLY type::record('mira_totp', record::id($parent.owner))
+                 WHERE verified_at != NONE) LIMIT 1",
         )
         .bind(("token_hash", token_hash)),
     )
@@ -90,6 +109,7 @@ pub(super) fn router(
         .route("/logout", post(logout));
     #[cfg(feature = "totp")]
     let app = app
+        .route("/login/totp", post(crate::totp::verify_login))
         .route("/totp/enroll", post(crate::totp::start))
         .route("/totp/enroll/confirm", post(crate::totp::confirm));
     app.layer(DefaultBodyLimit::max(4096))
@@ -131,7 +151,7 @@ pub(super) async fn local_request(request: Request, next: Next) -> Result<Respon
 async fn login(
     State(state): State<LoginState>,
     Json(input): Json<Credentials>,
-) -> Result<(StatusCode, [(header::HeaderName, HeaderValue); 1]), HttpError> {
+) -> Result<SessionResponse, HttpError> {
     if input.username.is_empty()
         || input.username.len() > 64
         || !input.username.bytes().all(|byte| {
@@ -160,27 +180,45 @@ async fn login(
     let ids: Vec<RecordId> = response.take(0).map_err(|_| UNAVAILABLE)?;
     let owner = ids.into_iter().next().ok_or(UNAUTHORIZED)?;
     let session = RecordId::new("mira_session", owner.key.clone());
-    let token = hex::encode(rand::random::<[u8; 32]>());
-    database::request(
+    let factor = RecordId::new("mira_totp", owner.key.clone());
+    let (token, token_hash) = new_token();
+    let mut response = database::request(
         state
             .db
-            .query(
-                "UPSERT ONLY $session_id SET owner = $owner, token_hash = $token_hash,
-             expires_at = time::now() + 30m",
-            )
+            .query(ISSUE_SESSION)
             .bind(("session_id", session))
+            .bind(("factor", factor))
             .bind(("owner", owner))
-            .bind(("token_hash", digest(&token))),
+            .bind(("token_hash", token_hash))
+            .bind(("totp_enabled", cfg!(feature = "totp"))),
     )
     .await?
     .check()
     .map_err(|_| UNAVAILABLE)?;
 
+    match response.take(ISSUE_DECISION).map_err(|_| UNAVAILABLE)? {
+        Some(true) => session_response(StatusCode::ACCEPTED, &token, 300),
+        Some(false) => session_response(StatusCode::NO_CONTENT, &token, 1800),
+        None => Err(UNAUTHORIZED),
+    }
+}
+
+pub(super) fn new_token() -> (String, String) {
+    let token = hex::encode(rand::random::<[u8; 32]>());
+    let token_hash = digest(&token);
+    (token, token_hash)
+}
+
+pub(super) fn session_response(
+    status: StatusCode,
+    token: &str,
+    max_age: u16,
+) -> Result<SessionResponse, HttpError> {
     let cookie = HeaderValue::from_str(&format!(
-        "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800"
+        "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
     ))
     .map_err(|_| UNAVAILABLE)?;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]))
+    Ok((status, [(header::SET_COOKIE, cookie)]))
 }
 
 async fn logout(

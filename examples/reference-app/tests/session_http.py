@@ -29,7 +29,16 @@ def request(method, path, *, payload=None, cookie=None, origin=ORIGIN):
         return response.status, response.headers, response.read()
 
 
-def login(username, password):
+def session_cookie(headers, max_age):
+    raw = headers["Set-Cookie"]
+    assert all(
+        flag in raw for flag in ("HttpOnly", "SameSite=Strict", "Path=/", f"Max-Age={max_age}")
+    )
+    assert headers["Cache-Control"] == "no-store"
+    return raw.split(";", 1)[0]
+
+
+def login(username, password, *, pending=False):
     for attempt in range(3):
         status, headers, _ = request(
             "POST", "/login", payload={"username": username, "password": password}
@@ -37,13 +46,8 @@ def login(username, password):
         if status == 429 and attempt < 2:
             time.sleep(1.1)
             continue
-        assert status == 204, status
-        raw = headers["Set-Cookie"]
-        assert all(
-            flag in raw for flag in ("HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=1800")
-        )
-        assert headers["Cache-Control"] == "no-store"
-        return raw.split(";", 1)[0]
+        assert status == (202 if pending else 204), status
+        return session_cookie(headers, 300 if pending else 1800)
 
 
 def verify():

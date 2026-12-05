@@ -1,4 +1,4 @@
-"""Exercise enrollment with synthetic users in a disposable reference app."""
+"""Exercise enrollment and two-factor sign-in in a disposable reference app."""
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -9,11 +9,12 @@ import os
 import time
 from xml.etree import ElementTree
 
-from session_http import login, request
+from session_http import login, request, session_cookie
 
 
 START = "/totp/enroll"
 CONFIRM = "/totp/enroll/confirm"
+VERIFY = "/login/totp"
 
 
 def start(cookie, password):
@@ -39,9 +40,10 @@ def setup(cookie, password):
     return data
 
 
-def codes(data):
+def codes(data, step=None):
     key = base64.b32decode(data["setup_key"])
-    step = int(time.time()) // 30
+    if step is None:
+        step = int(time.time()) // 30
 
     def at(counter):
         digest = hmac.digest(key, counter.to_bytes(8, "big"), hashlib.sha1)
@@ -61,6 +63,54 @@ def confirm(cookie, data, code, **kwargs):
     )[0]
 
 
+def verify_code(cookie, code, **kwargs):
+    return request("POST", VERIFY, cookie=cookie, payload={"code": code}, **kwargs)
+
+
+def check_sign_in(password, old_cookie, other_cookie, enrolled, used_code, used_step):
+    path = "/items/unknown"
+    assert request("GET", path, cookie=old_cookie)[0] == 401
+    pending = login("alice", password, pending=True)
+    for method in ("GET", "PUT", "DELETE"):
+        assert request(method, path, cookie=pending)[0] == 401
+    assert request("POST", "/items", cookie=pending, payload={"title": "Denied"})[0] == 401
+    assert start(pending, password)[0] == 401
+    assert confirm(pending, enrolled, used_code) == 401
+    assert verify_code(None, used_code)[0] == 401
+    assert verify_code(other_cookie, used_code)[0] == 401
+    assert verify_code(pending, used_code, origin=None)[0] == 403
+    assert verify_code(pending, used_code)[0] == 422
+
+    # Choose a strictly newer step within the accepted window without waiting
+    # for the clock to move to the next interval.
+    step = max(used_step + 1, int(time.time()) // 30)
+    valid, wrong = codes(enrolled, step)
+    assert verify_code(pending, wrong)[0] == 422
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(lambda _: verify_code(pending, valid), range(2)))
+    assert sorted(result[0] for result in results) in ([204, 401], [204, 422], [204, 503]), [
+        result[0] for result in results
+    ]
+    complete = session_cookie(next(headers for status, headers, _ in results if status == 204), 1800)
+    assert complete != pending
+    assert request("GET", path, cookie=pending)[0] == 401
+    assert request("GET", path, cookie=complete)[0] == 404
+    assert verify_code(complete, valid)[0] == 401
+
+    pending = login("alice", password, pending=True)
+    assert request("GET", path, cookie=complete)[0] == 401
+    assert verify_code(pending, valid)[0] == 422
+    for _ in range(4):
+        _, wrong = codes(enrolled)
+        assert verify_code(pending, wrong)[0] == 422
+    assert verify_code(pending, valid)[0] == 401
+
+    pending = login("alice", password, pending=True)
+    assert verify_code(pending, "12345x")[0] == 422
+    assert request("POST", "/logout", cookie=pending)[0] == 204
+    assert verify_code(pending, valid)[0] == 401
+
+
 def verify():
     alice_password = os.environ["MIRA_TEST_ALICE_PASSWORD"]
     bob_password = os.environ["MIRA_TEST_BOB_PASSWORD"]
@@ -78,13 +128,14 @@ def verify():
     assert confirm(alice, alice_setup, valid, origin=None) == 403
     assert confirm(alice, alice_setup, wrong) == 422
 
-    valid, _ = codes(alice_setup)
+    step = int(time.time()) // 30
+    valid, _ = codes(alice_setup, step)
     with ThreadPoolExecutor(max_workers=2) as workers:
         futures = [workers.submit(confirm, alice, alice_setup, valid) for _ in range(2)]
         results = sorted(result.result() for result in futures)
-    assert results in ([204, 409], [204, 503]), results
-    assert confirm(alice, alice_setup, valid) == 409
-    assert start(alice, alice_password)[0] == 409
+    assert results in ([204, 401], [204, 409], [204, 503]), results
+    check_sign_in(alice_password, alice, bob, alice_setup, valid, step)
+    assert confirm(alice, alice_setup, valid) == 401
 
     bob_setup = setup(bob, bob_password)
     old_bob = bob
@@ -103,7 +154,7 @@ def verify():
     recovery = setup(bob, bob_password)
     valid, _ = codes(recovery)
     assert confirm(bob, recovery, valid) == 204
-    print("TOTP enrollment, valid confirmation, attempt limit, and denial paths passed")
+    print("TOTP enrollment, pending-session denial, cookie rotation, and replay checks passed")
 
 
 if __name__ == "__main__":

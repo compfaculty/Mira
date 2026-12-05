@@ -8,13 +8,13 @@ use axum::{
 };
 use qrcode::{QrCode, render::svg};
 use serde::{Deserialize, Serialize};
-use surrealdb::types::{RecordId, ToSql};
+use surrealdb::types::{RecordId, SurrealValue, ToSql};
 use totp_rs::{Algorithm, Builder, Totp};
 use zeroize::Zeroizing;
 
 use crate::{
     database::{self, HttpError, UNAVAILABLE},
-    sessions::{self, LoginState, UNAUTHORIZED},
+    sessions::{self, LoginState, SessionResponse, UNAUTHORIZED},
 };
 
 const NO_ENROLLMENT: HttpError = (
@@ -55,6 +55,32 @@ WHERE verified_at = NONE AND enrollment_id = $enrollment_id AND session_hash = $
     AND expires_at > time::now()
     AND (SELECT VALUE token_hash FROM ONLY $session_id WHERE expires_at > time::now()) = $token_hash
 RETURN VALUE id;";
+
+const RESERVE_LOGIN_ATTEMPT: &str = "
+UPDATE mira_session SET pending_attempts += 1
+WHERE token_hash = $token_hash AND expires_at > time::now() AND owner.id != NONE
+    AND pending_attempts != NONE AND pending_attempts < $max_attempts
+RETURN owner, totp_enrollment_id;";
+
+// Both records must commit together. Concurrent verification, logout, or a
+// replacement login can conflict with this transaction's session write.
+const COMPLETE_LOGIN: &str = "
+BEGIN;
+LET $pending_hash = SELECT VALUE token_hash FROM ONLY $session_id
+    WHERE expires_at > time::now() AND pending_attempts != NONE
+        AND totp_enrollment_id = $enrollment_id AND owner.id != NONE;
+IF $pending_hash = $token_hash {
+    LET $consumed = UPDATE ONLY $factor SET last_step = $step
+        WHERE verified_at != NONE AND enrollment_id = $enrollment_id AND last_step < $step
+        RETURN VALUE id;
+    IF $consumed != NONE {
+        UPDATE ONLY $session_id SET token_hash = $new_hash, pending_attempts = NONE,
+            expires_at = time::now() + 30m;
+        true
+    } ELSE { false }
+} ELSE { false };
+COMMIT;";
+const COMPLETE_DECISION: usize = 2;
 
 pub(super) struct EnrollmentKey(RandomizedNonceKey);
 
@@ -126,13 +152,10 @@ impl Enrollment {
             token_hash,
         })
     }
+}
 
-    fn context(&self, enrollment_id: &str) -> String {
-        format!(
-            "mira-reference-totp-v1:{enrollment_id}:{}",
-            self.owner.to_sql()
-        )
-    }
+fn context(owner: &RecordId, enrollment_id: &str) -> String {
+    format!("mira-reference-totp-v1:{enrollment_id}:{}", owner.to_sql())
 }
 
 #[derive(Deserialize)]
@@ -188,7 +211,7 @@ pub(super) async fn start(
     let enrollment_id = hex::encode(id);
     let ciphertext = state
         .enrollment_key
-        .seal(&secret, &enrollment.context(&enrollment_id))?;
+        .seal(&secret, &context(&enrollment.owner, &enrollment_id))?;
     let mut response = database::request(
         state
             .db
@@ -255,19 +278,13 @@ pub(super) async fn confirm(
     .map_err(|_| UNAVAILABLE)?;
     let ciphertexts: Vec<String> = response.take(0).map_err(|_| UNAVAILABLE)?;
     let ciphertext = ciphertexts.into_iter().next().ok_or(NO_ENROLLMENT)?;
-    if input.code.len() != 6 || !input.code.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(INVALID_CODE);
-    }
-    let decrypted = state
-        .enrollment_key
-        .open(&ciphertext, &enrollment.context(&input.enrollment_id))?;
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_err(|_| UNAVAILABLE)?;
-    let step = authenticator(decrypted.as_slice(), "")?
-        .check(&input.code, now.as_secs())
-        .ok_or(INVALID_CODE)?;
-    let step = i64::try_from(step).map_err(|_| UNAVAILABLE)?;
+    let step = accepted_step(
+        &state.enrollment_key,
+        &ciphertext,
+        &enrollment.owner,
+        &input.enrollment_id,
+        &input.code,
+    )?;
     let mut response = database::request(
         state
             .db
@@ -286,6 +303,108 @@ pub(super) async fn confirm(
         return Err(NO_ENROLLMENT);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LoginInput {
+    code: String,
+}
+
+#[derive(SurrealValue)]
+#[surreal(crate = "surrealdb::types")]
+struct PendingSession {
+    owner: RecordId,
+    totp_enrollment_id: String,
+}
+
+pub(super) async fn verify_login(
+    State(state): State<LoginState>,
+    headers: HeaderMap,
+    Json(input): Json<LoginInput>,
+) -> Result<SessionResponse, HttpError> {
+    let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
+    let mut response = database::request(
+        state
+            .db
+            .query(RESERVE_LOGIN_ATTEMPT)
+            .bind(("token_hash", token_hash.clone()))
+            .bind(("max_attempts", MAX_ATTEMPTS)),
+    )
+    .await?
+    .check()
+    .map_err(|_| UNAVAILABLE)?;
+    let pending: Vec<PendingSession> = response.take(0).map_err(|_| UNAVAILABLE)?;
+    let pending = pending.into_iter().next().ok_or(UNAUTHORIZED)?;
+    let factor = RecordId::new("mira_totp", pending.owner.key.clone());
+    let mut response = database::request(
+        state
+            .db
+            .query(
+                "SELECT VALUE ciphertext FROM ONLY $factor
+                 WHERE verified_at != NONE AND enrollment_id = $enrollment_id",
+            )
+            .bind(("factor", factor.clone()))
+            .bind(("enrollment_id", pending.totp_enrollment_id.clone())),
+    )
+    .await?
+    .check()
+    .map_err(|_| UNAVAILABLE)?;
+    let ciphertext: Option<String> = response.take(0).map_err(|_| UNAVAILABLE)?;
+    let step = accepted_step(
+        &state.enrollment_key,
+        &ciphertext.ok_or(UNAUTHORIZED)?,
+        &pending.owner,
+        &pending.totp_enrollment_id,
+        &input.code,
+    )?;
+
+    let (token, new_hash) = sessions::new_token();
+    let mut response = database::request(
+        state
+            .db
+            .query(COMPLETE_LOGIN)
+            .bind(("factor", factor))
+            .bind((
+                "session_id",
+                RecordId::new("mira_session", pending.owner.key),
+            ))
+            .bind(("enrollment_id", pending.totp_enrollment_id))
+            .bind(("token_hash", token_hash))
+            .bind(("new_hash", new_hash))
+            .bind(("step", step)),
+    )
+    .await?
+    .check()
+    .map_err(|_| UNAVAILABLE)?;
+    if response
+        .take::<Option<bool>>(COMPLETE_DECISION)
+        .map_err(|_| UNAVAILABLE)?
+        != Some(true)
+    {
+        return Err(INVALID_CODE);
+    }
+    sessions::session_response(StatusCode::NO_CONTENT, &token, 1800)
+}
+
+fn accepted_step(
+    key: &EnrollmentKey,
+    ciphertext: &str,
+    owner: &RecordId,
+    enrollment_id: &str,
+    code: &str,
+) -> Result<i64, HttpError> {
+    if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(INVALID_CODE);
+    }
+    let decrypted = key.open(ciphertext, &context(owner, enrollment_id))?;
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|_| UNAVAILABLE)?;
+    let step = authenticator(decrypted.as_slice(), "")?
+        .check(code, now.as_secs())
+        .ok_or(INVALID_CODE)?;
+    i64::try_from(step).map_err(|_| UNAVAILABLE)
 }
 
 fn authenticator(secret: &[u8], account: &str) -> Result<Totp, HttpError> {
