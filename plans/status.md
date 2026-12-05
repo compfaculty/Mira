@@ -527,6 +527,28 @@ git diff --check
 
 These checks passed locally. The doc-test command found zero doctests. Hosted CI and public Let's Encrypt staging were outside this verification. Cargo audit, deny, and vet were unavailable locally.
 
+## M3-01 admin metadata registration
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+git diff --check
+```
+
+With the original `Cargo.lock`, formatting and the diff check exited 0. Both Clippy commands and both test commands exited 101 because Cargo required a lockfile entry for the new workspace member.
+
+With only the generated local `mira-admin` package entry temporarily present, all five Cargo commands above exited 0. The workspace tests passed 18 tests, including 13 admin tests, with one existing ignored shutdown fixture. The doc-test command found zero doctests. The focused command below also passed all 13 admin tests with the temporary entry.
+
+```sh
+cargo test -p mira-admin --locked --offline -j 2
+git diff --exit-code -- Cargo.lock
+```
+
+The lockfile diff command exited 0 after the original lockfile was restored.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.

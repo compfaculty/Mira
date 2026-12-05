@@ -23,7 +23,7 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M2-04 | M2 | [Built-in HTTPS](../docs/specs/web-foundations.md#https) — in progress | Supplied certificates, the local ACME lifecycle, and reverse-proxy forwarding and redirects are verified. Public Let's Encrypt staging and production enablement remain open. [Proxy verification](status.md#m2-reverse-proxy-https) · [ACME verification](status.md#m2-acme-http-01) |
 | M2-05 | M2 | [Authenticator-app two-factor authentication](../docs/specs/web-foundations.md#user-authentication) — verified locally for loopback, supplied-certificate HTTPS, ACME HTTPS, and reverse-proxy HTTPS | QR enrollment, second-factor sign-in, recovery, reset, and admin protection in the reference app and CLI scaffold. [Pebble admin verification and CI](status.md#m2-acme-authentication) |
 | M2-06 | M2 | [Graceful shutdown across server modes](../docs/specs/web-foundations.md#https) | Signal-driven request draining and deadline enforcement verified for loopback, supplied-certificate HTTPS, reverse proxy, and ACME. [Verification](status.md#m2-graceful-shutdown) |
-| M3-01 | M3 | Admin metadata registration | Explicit model descriptor validated |
+| M3-01 | M3 | Admin metadata registration — implemented, locked verification blocked in checkout | Explicit model descriptors validated. Locked checks require a local package entry in `Cargo.lock`. [Evidence](status.md#m3-01-admin-metadata-registration) |
 | M3-02 | M3 | Admin list/forms/mutations | CRUD/search/pagination with audit and policy |
 | M4-01 | M4 | Durable job contract | Retry, lease, idempotency and restart tests |
 | M4-02 | M4 | Minimal workflow | Persisted steps and event wait recovery |

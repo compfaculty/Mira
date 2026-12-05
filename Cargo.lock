@@ -1660,6 +1660,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mira-admin"
+version = "0.1.0"
+
+[[package]]
 name = "mira-cli"
 version = "0.1.0"
 

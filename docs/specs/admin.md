@@ -8,14 +8,10 @@ Register an entity once and get a useful, protected management UI without writin
 
 Use explicit opt-in registration for each model. No automatic exposure of all database tables. A model descriptor defines field types, visible/list/search/filter/sort fields, editable fields, validators, relationships, sensitive fields, read-only fields and actions. Prefer typed metadata and compile-time validation where feasible. Rust has no general runtime reflection; derive macros, generated metadata or explicit descriptors are possible after baseline selection.
 
-Illustrative API only (not compilable until implemented):
-
-```rust
-Admin::builder()
-    .register::<RecordAdmin>()
-    .register::<AccountAdmin>()
-    .mount("/admin");
-```
+M3-01 provides [`AdminRegistry` and explicit descriptors](../../crates/mira-admin/src/lib.rs).
+Applications declare field exposure and capabilities separately, then register the model
+at startup. Request code resolves registered models by slug and field names by capability.
+A relation target can be looked up only through its own registered slug.
 
 ## P0 functionality
 
@@ -25,7 +21,7 @@ Admin::builder()
 - Model/action/record-level authorization using the normal application policy. Require CSRF protection for session-authenticated mutations. No default admin user or credentials.
 - Write through ordinary model validation, hooks and transaction services. Do not bypass application invariants with raw SQL. Respect tenant predicates if the application defines them.
 - Audit mutation metadata with principal, resource, action, time, outcome and correlation ID. Redact sensitive values; configurable retention. Fail safely if a required audit write cannot be committed.
-- Secure escaping, content security policy, bounded query cost, explicit upload limits and no untrusted template evaluation. Start with server-rendered UI if practical; choose a frontend strategy by ADR, not preference alone.
+- Secure escaping, content security policy, bounded query cost, explicit upload limits and no untrusted template evaluation. The [proposed UI strategy](../adr/0005-admin-ui-strategy.md) recommends starting with server-rendered HTML and is pending owner approval.
 
 ## P1 functionality
 
