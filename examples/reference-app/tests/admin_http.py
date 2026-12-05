@@ -2,6 +2,7 @@
 
 import os
 import time
+from http.client import HTTPConnection
 
 from session_http import HTTPS, ORIGIN, login, request, session_cookie
 from totp_http import codes, confirm_response, recover, recovery_codes, reset, setup, verify_code
@@ -28,6 +29,32 @@ def complete_totp(pending, factor, enrollment_step):
     return session_cookie(headers, 1800)
 
 
+def check_untrusted_backend(cookie):
+    port = os.environ.get("MIRA_TEST_PROXY_BACKEND_PORT")
+    if port is None:
+        return
+    authority = ORIGIN.removeprefix("https://")
+    connection = HTTPConnection("127.0.0.1", int(port), timeout=2)
+    try:
+        for method in ("GET", "HEAD"):
+            connection.request(method, "/admin", headers={
+                "Host": authority,
+                "Cookie": cookie,
+                "X-Forwarded-Host": authority,
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-For": "127.0.0.2",
+                "X-Real-IP": "127.0.0.2",
+                "Forwarded": f'for=127.0.0.2;proto=https;host="{authority}"',
+            })
+            response = connection.getresponse()
+            assert response.status == 308
+            assert response.getheader("Location") == ORIGIN + "/admin"
+            assert response.getheader("Set-Cookie") is None
+            response.read()
+    finally:
+        connection.close()
+
+
 def verify():
     alice_password = os.environ["MIRA_TEST_ALICE_PASSWORD"]
     bob_password = os.environ["MIRA_TEST_BOB_PASSWORD"]
@@ -52,6 +79,7 @@ def verify():
     check_admin(pending, 401)
     alice = complete_totp(pending, factor, enrollment_step)
     check_admin(alice, 204)
+    check_untrusted_backend(alice)
     check_admin(pending, 401)
 
     pending = login("alice", alice_password, pending=True)

@@ -21,6 +21,7 @@ Last updated: 2026-12-05.
 - M2-05 requires current admin membership and completed second-factor sign-in on the loopback admin route. [Verification](#m2-admin-policy)
 - M2-05 includes the same default admin guard and first-admin enrollment flow in the CLI scaffold's loopback TOTP profile. [Verification](#m2-scaffold-authentication)
 - M2-05 serves the generated TOTP admin flow over supplied-certificate HTTPS with Secure, transport-specific cookies. [Verification](#m2-https-authentication)
+- M2-05 serves the generated TOTP admin flow through a trusted TLS-terminating reverse proxy. [Verification](#m2-reverse-proxy-authentication)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -342,6 +343,30 @@ git diff --check
 
 The standalone Cargo commands ran in the generated project. The HTTP session suite used loopback, and the admin and TOTP suites used the valid TLS listener and trusted synthetic CA. The combined Rust suite left its existing Pebble fixture ignored. Broad supply-chain audits were outside this change.
 
+## M2 reverse-proxy authentication
+
+The proxy listener marks HTTPS requests only after checking the actual TCP peer against the configured allowlist and accepting one matching forwarded scheme and authority. It strips forwarding headers before routing. The auth policy requires that marker in proxy mode, checks the canonical Host and Origin, and uses the Secure HTTPS cookie mode for issuance, rotation, and clearance. [Proxy setup](../README.md#serve-behind-a-reverse-proxy)
+
+The previous generated TOTP binary rejected proxy mode. The updated generated app passed the admin suite through a TLS-terminating proxy using a synthetic certificate chain and the digest-verified SurrealDB 4.0.1 server in a network-disabled Linux ARM64 container. GET and HEAD on `/admin` denied password-only and pending sessions, accepted completed TOTP and recovery sign-ins, and denied non-admin and reset sessions. Login, second-factor completion, logout, and reset used Secure cookies. A direct unlisted peer received 308 to the configured HTTPS origin and no Set-Cookie, even with matching forwarded headers, a spoofed proxy IP, and a valid completed admin cookie. A wrong-scheme Origin through the trusted edge was denied. The existing minimal-app proxy regression also passed.
+
+Independent review verified the peer check, request marker, canonical Host and Origin, Secure cookies, and unchanged second-factor authorization. No dependency or migration changes were needed. The backend link carries HTTP after TLS termination and must remain reachable only by the configured proxies.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo test --locked --offline -j 2 -p mira-reference-app --features surrealdb
+cargo test --locked --offline --features totp -j 2
+cargo build --locked --offline --features totp -j 2
+python3 -B crates/mira/tests/proxy.py /mira-scaffold-proxy --auth
+python3 -B crates/mira/tests/proxy.py /mira-scaffold-proxy-minimal
+git diff --check
+```
+
+The standalone Cargo commands ran in the generated project. Broad dependency audits and the existing Pebble integration fixture were outside this slice. Authentication with ACME remains open.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -379,3 +404,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-05 admin policy | [Password-only and pending denial, completed admin access, revocation, and upgrade](#m2-admin-policy) | Default loopback admin guard verified. Scaffold integration remains open |
 | 2026-12-05 | M2-05 scaffold authentication | [First-admin enrollment and completed-sign-in enforcement](#m2-scaffold-authentication) | Loopback scaffold integration verified |
 | 2026-12-05 | M2-05 HTTPS authentication | [Secure cookies, direct TLS, and admin denial paths](#m2-https-authentication) | Generated admin flow verified over supplied-certificate HTTPS |
+| 2026-12-05 | M2-05 reverse-proxy authentication | [Secure cookies, peer trust, and admin denial paths](#m2-reverse-proxy-authentication) | Generated admin flow verified through a TLS-terminating proxy |

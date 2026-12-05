@@ -3,6 +3,8 @@ mod acme;
 mod proxy;
 mod tls;
 
+pub use proxy::VerifiedProxyHttps;
+
 use std::{
     env,
     future::Future,
@@ -168,6 +170,14 @@ impl Server {
             host = format!("{host}:{port}");
         }
         Some(host)
+    }
+
+    /// Returns the validated public HTTPS authority configured for the proxy listener.
+    pub fn proxy_https_authority(&self) -> Option<&axum::http::uri::Authority> {
+        match &self.transport {
+            Transport::Proxy(config) => Some(&config.public_authority),
+            _ => None,
+        }
     }
 
     /// Opens the configured listener and serves the router.

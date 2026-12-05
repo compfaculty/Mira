@@ -101,7 +101,7 @@ cargo run --locked -p mira-reference-app
 
 For a generated app, use `cargo run --locked`. If the proxy runs on another host, set `MIRA_PROXY_BIND` to the private backend address and restrict ingress to the listed proxies. With a loopback proxy, every process that can connect from the listed loopback address shares that trust boundary.
 
-Configure the proxy to overwrite `X-Forwarded-Proto` with `https` or `http` from its client connection and `X-Forwarded-Host` with the public authority. Send one value for each header. Mira admits requests from a listed peer with HTTPS metadata matching the configured origin and strips forwarding headers before routing. Other requests with a path receive a 308 to the configured HTTPS origin with their path and query preserved. Use the [direct HTTPS settings](#run-the-totp-admin-flow-over-https) when serving the SurrealDB profile over TLS.
+Configure the proxy to overwrite `X-Forwarded-Proto` with `https` or `http` from its client connection and `X-Forwarded-Host` with the public authority. Send one value for each header. Mira admits requests from a listed peer with HTTPS metadata matching the configured origin and strips forwarding headers before routing. Other requests with a path receive a 308 to the configured HTTPS origin with their path and query preserved. Run with `--features totp` to use the [TOTP admin flow](#run-the-totp-admin-flow-over-https) behind the proxy.
 
 ### SurrealDB reference profile
 
@@ -215,11 +215,17 @@ python3 -B examples/reference-app/tests/admin_http.py
 
 ### Run the TOTP admin flow over HTTPS
 
-Start the generated or reference app with `--features totp` and the [supplied-certificate HTTPS settings](#serve-https-with-your-certificates). Use the certificate name from `MIRA_TLS_SERVER_NAME` and the fixed listener port from `MIRA_HTTPS_BIND` in the client URL. For example, the default bind and a certificate for `127.0.0.1` use `https://127.0.0.1:3443`. Omit the port for 443. Send that exact HTTPS origin on POST requests. This auth profile supports direct TLS and loopback development HTTP.
+Start the generated or reference app with `--features totp` and either the [supplied-certificate settings](#serve-https-with-your-certificates) or the [reverse-proxy settings](#serve-behind-a-reverse-proxy). With a supplied certificate, the client URL uses the certificate name and fixed listener port, such as `https://127.0.0.1:3443`. Behind a proxy, the client URL uses `MIRA_PUBLIC_ORIGIN`. Send that HTTPS origin on POST requests, omitting the port for 443. Keep the backend reachable only from the configured proxies and use a trusted backend link because it carries the forwarded requests after TLS termination.
 
 HTTPS login, second-factor completion, logout, and reset use the host-only `__Host-mira_session` cookie with `Secure`, `HttpOnly`, and `SameSite=Strict`. Loopback sessions and HTTPS sessions use separate token digests. Sign in again when switching transport. Only a completed second-factor session bound to the active enrollment can authorize an administrator.
 
 To run the admin HTTP regression over a disposable TLS listener, set `MIRA_TEST_AUTH_ORIGIN` to its HTTPS origin and `MIRA_TEST_TLS_CA` to the synthetic CA bundle.
+
+On Linux, run the proxy regression against a TOTP-enabled binary with the same disposable database, synthetic admin and member accounts, and service credentials. The test starts a local TLS edge and uses separate loopback source addresses for the trusted proxy and direct backend client.
+
+```sh
+python3 -B crates/mira/tests/proxy.py /path/to/app-binary --auth
+```
 
 ## Development
 

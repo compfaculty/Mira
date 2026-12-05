@@ -6,7 +6,7 @@ use axum::{Router, routing::get};
 
 mod server;
 
-pub use server::Server;
+pub use server::{Server, VerifiedProxyHttps};
 
 /// Returns a router with a process liveness endpoint at `GET /healthz`.
 ///

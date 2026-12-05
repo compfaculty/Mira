@@ -30,8 +30,8 @@ def request(connection, target="/healthz", headers=(), method="GET"):
         return response.status, response.getheader("Location"), response.read()
 
 
-def http(port):
-    return HTTPConnection("127.0.0.1", port, timeout=2)
+def http(port, source_address=None):
+    return HTTPConnection("127.0.0.1", port, timeout=2, source_address=source_address)
 
 
 @contextmanager
@@ -56,22 +56,38 @@ def backend(binary, env):
 
 
 @contextmanager
-def proxy(port, origin, tls=None, listen_port=0):
+def proxy(port, origin, tls=None, listen_port=0, *, source_address=None, check_host=False):
     authority = origin.removeprefix("https://")
 
     class Proxy(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def forward(self):
+            if check_host and self.headers.get_all("Host") != [authority]:
+                self.send_error(400)
+                return
             # The edge supplies its own values even when the client sends them.
-            scheme = "https" if tls else "http"
-            status, location, body = request(
-                http(port), self.path, (("X-Forwarded-Host", authority), ("X-Forwarded-Proto", scheme)),
-            )
-            self.send_response(status)
-            if location:
-                self.send_header("Location", location)
+            headers = {
+                name: self.headers[name]
+                for name in ("Content-Type", "Cookie", "Origin")
+                if name in self.headers
+            }
+            headers.update({
+                "X-Forwarded-Host": authority,
+                "X-Forwarded-Proto": "https" if tls else "http",
+            })
+            payload = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            with closing(http(port, source_address)) as connection:
+                connection.request(self.command, self.path, body=payload, headers=headers)
+                response = connection.getresponse()
+                body = response.read()
+                self.send_response(response.status)
+                for name, value in response.getheaders():
+                    if name.lower() in ("cache-control", "content-type", "location", "set-cookie"):
+                        self.send_header(name, value)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = forward
 
         def log_message(self, *args):
             pass
@@ -162,5 +178,36 @@ def main(binary):
     print("Reverse-proxy TLS, canonical redirects, and forwarded-header denial checks passed")
 
 
+def auth_main(binary):
+    """Run against a disposable DB with the synthetic users from admin_http.py."""
+    root = Path(__file__).resolve().parents[3]
+    tests = root / "examples/reference-app/tests"
+    with tempfile.TemporaryDirectory(prefix="mira-proxy-auth-") as directory:
+        path = Path(directory)
+        create_certificates(path)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(path / "leaf-chain.pem", path / "leaf.key")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            public_port = sock.getsockname()[1]
+        origin = f"https://127.0.0.1:{public_port}"
+        env = {k: v for k, v in os.environ.items() if k not in SETTINGS and not k.startswith("MIRA_ACME_")}
+        env.update(MIRA_HTTP_MODE="proxy", MIRA_PUBLIC_ORIGIN=origin, MIRA_TRUSTED_PROXIES="127.0.0.2")
+        with backend(binary, env) as port, proxy(
+            port, origin, tls, listen_port=public_port, source_address=("127.0.0.2", 0), check_host=True,
+        ):
+            subprocess.run(
+                [sys.executable, "-B", tests / "admin_http.py"],
+                env=env | {
+                    "MIRA_TEST_AUTH_ORIGIN": origin,
+                    "MIRA_TEST_TLS_CA": str(path / "root.pem"),
+                    "MIRA_TEST_PROXY_BACKEND_PORT": str(port),
+                },
+                check=True,
+                timeout=90,
+            )
+    print("Reverse-proxy Secure cookies and admin forwarding trust passed")
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    (auth_main if sys.argv[2:] == ["--auth"] else main)(Path(sys.argv[1]).resolve())

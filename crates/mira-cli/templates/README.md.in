@@ -54,7 +54,7 @@ For the app process, set `MIRA_REFERENCE_DB_PASSWORD` to the runtime identity's 
 cargo run --locked --features totp
 ```
 
-Use the [direct HTTPS settings](#direct-https) to run this command over TLS. Clients use the certificate name in `MIRA_TLS_SERVER_NAME` and the fixed port in `MIRA_HTTPS_BIND` (3443 by default). Use the same port on the client and listener. Omit the port from the URL on 443. The app checks the resulting Host and Origin and issues host-only `Secure` session cookies in this mode. The default HTTP listener is for trusted local development at `http://127.0.0.1:3000`. Sign in again when switching transport.
+Use the [direct HTTPS settings](#direct-https) or the [reverse-proxy HTTPS settings](#reverse-proxy-https) to run this command over TLS. With direct HTTPS, clients use the certificate name in `MIRA_TLS_SERVER_NAME` and the fixed port in `MIRA_HTTPS_BIND` (3443 by default). Use the same port on the client and listener. Behind a proxy, clients use `MIRA_PUBLIC_ORIGIN`. Omit port 443 from the client Origin. Both profiles issue host-only `Secure` session cookies. Keep the backend link private and reachable only by the configured proxies. The default HTTP listener is for trusted local development at `http://127.0.0.1:3000`. Sign in again when switching between loopback HTTP and HTTPS.
 
 Send JSON with `Content-Type: application/json` and the app's exact origin in the `Origin` header on POST requests. Keep the latest session cookie from the app.
 

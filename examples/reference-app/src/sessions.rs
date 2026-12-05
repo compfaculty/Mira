@@ -1,5 +1,6 @@
 use std::{
     io,
+    net::Ipv6Addr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -7,7 +8,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, Request, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::post,
@@ -25,6 +26,7 @@ pub(super) type SessionResponse = (StatusCode, [(header::HeaderName, HeaderValue
 pub(super) struct RequestPolicy {
     host: HeaderValue,
     origin: HeaderValue,
+    proxied: bool,
     pub(super) cookies: SessionCookies,
 }
 
@@ -33,6 +35,7 @@ impl RequestPolicy {
         Self {
             host: HeaderValue::from_static("127.0.0.1:3000"),
             origin: HeaderValue::from_static("http://127.0.0.1:3000"),
+            proxied: false,
             cookies: SessionCookies::Loopback,
         }
     }
@@ -41,17 +44,44 @@ impl RequestPolicy {
         if server.is_loopback() {
             return Ok(Self::loopback());
         }
+        if let Some(authority) = server.proxy_https_authority() {
+            return Self::https(authority.clone(), true);
+        }
+        let authority = server
+            .supplied_https_authority()
+            .and_then(|authority| authority.parse().ok())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the SurrealDB profile requires loopback HTTP, supplied-certificate HTTPS with a fixed port, or proxy HTTPS",
+                )
+            })?;
+        Self::https(authority, false)
+    }
+
+    fn https(authority: Authority, proxied: bool) -> io::Result<Self> {
         let invalid = || {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "the SurrealDB profile requires loopback HTTP or supplied-certificate HTTPS with a fixed port",
+                "invalid HTTPS authentication authority",
             )
         };
-        let authority = server.supplied_https_authority().ok_or_else(invalid)?;
+        let host = authority.host();
+        // Browser Origin serialization normalizes the host and omits the default port.
+        let mut origin =
+            if let Some(ip) = host.strip_prefix('[').and_then(|ip| ip.strip_suffix(']')) {
+                let ip: Ipv6Addr = ip.parse().map_err(|_| invalid())?;
+                format!("https://[{ip}]")
+            } else {
+                format!("https://{}", host.to_ascii_lowercase())
+            };
+        if let Some(port) = authority.port_u16().filter(|port| *port != 443) {
+            origin.push_str(&format!(":{port}"));
+        }
         Ok(Self {
-            host: HeaderValue::from_str(&authority).map_err(|_| invalid())?,
-            origin: HeaderValue::from_str(&format!("https://{authority}"))
-                .map_err(|_| invalid())?,
+            host: HeaderValue::from_str(authority.as_str()).map_err(|_| invalid())?,
+            origin: HeaderValue::from_str(&origin).map_err(|_| invalid())?,
+            proxied,
             cookies: SessionCookies::Https,
         })
     }
@@ -193,9 +223,15 @@ async fn validate_request(
     next: Next,
 ) -> Response {
     let headers = request.headers();
-    let mut response = if request.uri().scheme().is_some()
-        || request.uri().authority().is_some()
-        || !headers.get_all(header::HOST).iter().eq([&policy.host])
+    let valid_target = if policy.proxied {
+        request
+            .extensions()
+            .get::<mira::VerifiedProxyHttps>()
+            .is_some()
+    } else {
+        request.uri().scheme().is_none() && request.uri().authority().is_none()
+    };
+    let mut response = if !valid_target || !headers.get_all(header::HOST).iter().eq([&policy.host])
     {
         (StatusCode::BAD_REQUEST, "invalid request authority").into_response()
     } else if !matches!(*request.method(), Method::GET | Method::HEAD)
@@ -372,6 +408,26 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[tokio::test]
+    async fn proxy_policy_requires_verified_transport_metadata() {
+        let policy = RequestPolicy::https("APP.example:443".parse().unwrap(), true).unwrap();
+        assert_eq!(policy.origin, "https://app.example");
+        let app = policy.protect(Router::new().route(
+            "/admin",
+            axum::routing::get(|| async { StatusCode::NO_CONTENT }),
+        ));
+        let request = Request::get("https://APP.example:443/admin")
+            .header(header::HOST, "APP.example:443")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-host", "APP.example:443")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.oneshot(request).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 
     #[test]
     fn renaming_a_cookie_cannot_reuse_its_session_across_transports() {

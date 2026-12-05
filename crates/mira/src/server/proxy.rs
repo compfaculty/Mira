@@ -18,10 +18,14 @@ use tokio::net::TcpListener;
 use super::invalid;
 
 pub(super) struct Config {
-    public_authority: Authority,
+    pub(super) public_authority: Authority,
     public_host: HeaderValue,
     trusted_proxies: HashSet<IpAddr>,
 }
+
+/// Request extension attached after the proxy listener accepts HTTPS forwarding metadata.
+#[derive(Clone, Copy)]
+pub struct VerifiedProxyHttps(());
 
 impl Config {
     pub(super) fn from_env() -> io::Result<Self> {
@@ -131,6 +135,7 @@ async fn proxy_request(
     headers.insert(header::HOST, config.public_host.clone());
     *request.uri_mut() = public_uri.clone();
     request.extensions_mut().insert(OriginalUri(public_uri));
+    request.extensions_mut().insert(VerifiedProxyHttps(()));
     next.run(request).await
 }
 
@@ -183,6 +188,7 @@ mod tests {
     async fn router_receives_canonical_metadata_without_forwarded_headers() {
         async fn inspect(request: Request) -> StatusCode {
             let public_uri = "https://app.example:8443/api/check?q=1";
+            assert!(request.extensions().get::<VerifiedProxyHttps>().is_some());
             assert_eq!(request.uri(), public_uri);
             assert_eq!(
                 request.extensions().get::<OriginalUri>().unwrap().0,
