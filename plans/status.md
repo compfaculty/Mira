@@ -16,6 +16,7 @@ Last updated: 2026-12-05.
 - M2-04 added reverse-proxy HTTPS with a configured public origin and exact TCP-peer trust. [Verification](#m2-reverse-proxy-https)
 - M2-05 added QR-based authenticator enrollment and TOTP confirmation to the loopback reference app. [Verification](#m2-authenticator-enrollment)
 - M2-05 requires an authenticator code at sign-in for enrolled users in the loopback reference app. [Verification](#m2-authenticator-sign-in)
+- M2-05 issues single-use recovery codes at authenticator enrollment and accepts them during pending sign-in. [Verification](#m2-recovery-codes)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -208,6 +209,30 @@ git diff --check
 
 Dependency manifests and the lockfile are unchanged. Broad dependency audits were outside this slice. The combined Rust suite left its existing Pebble integration fixture ignored. Recovery, factor reset, admin policy, scaffold integration, and account-level throttling remain open.
 
+## M2 recovery codes
+
+Migration 0006 adds an optional list of recovery code hashes to the factor and a create-only recovery audit table for the runtime identity. Successful enrollment confirmation returns 200 and displays eight randomly generated 128-bit codes in a non-cacheable response. `POST /login/recovery` requires the password-verified pending cookie and shares its five-attempt budget with TOTP. Removing the matching hash, rotating the cookie, and recording the audit event commit in one transaction. Preexisting enrollments retain TOTP sign-in and have no recovery codes. [Recovery setup](../README.md#sign-in-with-an-authenticator-app)
+
+The HTTP regression failed against the preceding build and passed with the digest-verified SurrealDB 4.0.1 server in network-disabled Linux ARM64 containers. Fresh and 0005-upgraded databases applied migration 0006 and skipped it on rerun. Tests verified that activation returned one set once, password verification was required, another account's code was denied, exactly one concurrent redemption completed, and a fresh challenge rejected the spent code. A database restart preserved that denial and left another unused code redeemable. A storage fixture independently matched the remaining digests to the issued codes and confirmed that successful redemptions produced owner-and-time audit records.
+
+Independent review found and corrected a fixed-length array constraint. The corrected schema passed runtime-identity SQL verification, including rollback of code removal and rotation when an audit write raised an error. Audit insertion depends on retaining the migration's create permission. An owner override can suppress insertion without a write error.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2
+cargo test --locked --offline -j 2 -p mira-reference-app --features surrealdb
+cargo +1.100.0 build --locked --offline -j 2 -p mira-reference-app --features totp
+cargo +1.100.0 build --locked --offline -j 2 -p mira-reference-app --features surrealdb
+python3 -B examples/reference-app/tests/session_http.py
+python3 -B examples/reference-app/tests/totp_http.py
+git diff --check
+```
+
+Dependency manifests and the lockfile are unchanged. Broad dependency audits and the unrelated Pebble integration test were outside this slice. Factor reset, code replacement, admin policy, and scaffold integration remain open.
+
 ## Canceled multi-engine coding agent pilot
 
 The owner canceled the multi-engine pilot before any changes were accepted. Mira now follows the [Codex workflow](../AGENTS.md#codex-workflow), including focused tests and independent review for security-sensitive changes. Credit savings were unmeasured.
@@ -240,3 +265,4 @@ The retry was canceled before Junie produced a diff. `cargo test -p mira --locke
 | 2026-12-05 | M2-04 reverse-proxy HTTPS | [Proxy TLS, origin redirects, and header denials](#m2-reverse-proxy-https) | Local proxy verified. Public ACME staging remains open |
 | 2026-12-05 | M2-05 authenticator enrollment | [QR decode, valid-code activation, and denial paths](#m2-authenticator-enrollment) | Loopback enrollment verified. Second-factor sign-in and recovery remain open |
 | 2026-12-05 | M2-05 authenticator sign-in | [Pending-session denial, concurrent verification, restart replay, and upgrade](#m2-authenticator-sign-in) | Loopback enforcement verified. Recovery, admin policy, and scaffold integration remain open |
+| 2026-12-05 | M2-05 recovery codes | [One-time issuance, concurrent redemption, restart replay, and upgrade](#m2-recovery-codes) | Loopback recovery verified. Factor reset, admin policy, and scaffold integration remain open |

@@ -8,9 +8,10 @@ use axum::{
 };
 use qrcode::{QrCode, render::svg};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use surrealdb::types::{RecordId, SurrealValue, ToSql};
 use totp_rs::{Algorithm, Builder, Totp};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     database::{self, HttpError, UNAVAILABLE},
@@ -25,7 +26,11 @@ const INVALID_CODE: HttpError = (
     StatusCode::UNPROCESSABLE_ENTITY,
     "invalid authenticator code",
 );
+const INVALID_RECOVERY_CODE: HttpError =
+    (StatusCode::UNPROCESSABLE_ENTITY, "invalid recovery code");
 const MAX_ATTEMPTS: i64 = 5;
+const RECOVERY_COUNT: usize = 8;
+const RECOVERY_BYTES: usize = 16;
 const SECRET_BYTES: usize = 20;
 const NONCE_BYTES: usize = 12;
 const SEALED_BYTES: usize = NONCE_BYTES + SECRET_BYTES + 16;
@@ -50,7 +55,8 @@ WHERE verified_at = NONE AND enrollment_id = $enrollment_id AND session_hash = $
 RETURN VALUE ciphertext;";
 
 const ACTIVATE: &str = "
-UPDATE $factor SET verified_at = time::now(), last_step = $step, session_hash = NONE, expires_at = NONE
+UPDATE $factor SET verified_at = time::now(), last_step = $step,
+    session_hash = NONE, expires_at = NONE, recovery_hashes = $recovery_hashes
 WHERE verified_at = NONE AND enrollment_id = $enrollment_id AND session_hash = $token_hash
     AND expires_at > time::now()
     AND (SELECT VALUE token_hash FROM ONLY $session_id WHERE expires_at > time::now()) = $token_hash
@@ -62,20 +68,30 @@ WHERE token_hash = $token_hash AND expires_at > time::now() AND owner.id != NONE
     AND pending_attempts != NONE AND pending_attempts < $max_attempts
 RETURN owner, totp_enrollment_id;";
 
-// Both records must commit together. Concurrent verification, logout, or a
-// replacement login can conflict with this transaction's session write.
+// Credential consumption and session rotation must commit together. Concurrent
+// verification, logout, or replacement login can conflict with these writes.
 const COMPLETE_LOGIN: &str = "
 BEGIN;
 LET $pending_hash = SELECT VALUE token_hash FROM ONLY $session_id
     WHERE expires_at > time::now() AND pending_attempts != NONE
         AND totp_enrollment_id = $enrollment_id AND owner.id != NONE;
 IF $pending_hash = $token_hash {
-    LET $consumed = UPDATE ONLY $factor SET last_step = $step
-        WHERE verified_at != NONE AND enrollment_id = $enrollment_id AND last_step < $step
-        RETURN VALUE id;
+    LET $consumed = IF $recovery_hash != NONE {
+        UPDATE ONLY $factor SET recovery_hashes = array::complement(recovery_hashes, [$recovery_hash])
+            WHERE verified_at != NONE AND enrollment_id = $enrollment_id
+                AND recovery_hashes CONTAINS $recovery_hash
+            RETURN VALUE id
+    } ELSE {
+        UPDATE ONLY $factor SET last_step = $step
+            WHERE verified_at != NONE AND enrollment_id = $enrollment_id AND last_step < $step
+            RETURN VALUE id
+    };
     IF $consumed != NONE {
         UPDATE ONLY $session_id SET token_hash = $new_hash, pending_attempts = NONE,
             expires_at = time::now() + 30m;
+        IF $recovery_hash != NONE {
+            CREATE mira_recovery_event SET owner = $owner, occurred_at = time::now() RETURN NONE;
+        };
         true
     } ELSE { false }
 } ELSE { false };
@@ -249,11 +265,50 @@ pub(super) struct ConfirmInput {
     code: String,
 }
 
+#[derive(Serialize)]
+pub(super) struct RecoveryCodes {
+    recovery_codes: Vec<String>,
+}
+
+impl Drop for RecoveryCodes {
+    fn drop(&mut self) {
+        self.recovery_codes.zeroize();
+    }
+}
+
+impl RecoveryCodes {
+    fn issue() -> Result<(Self, Vec<String>), HttpError> {
+        let mut codes = Self {
+            recovery_codes: Vec::with_capacity(RECOVERY_COUNT),
+        };
+        let mut hashes = Vec::with_capacity(RECOVERY_COUNT);
+        for _ in 0..RECOVERY_COUNT {
+            let mut bytes = Zeroizing::new([0u8; RECOVERY_BYTES]);
+            aws_lc_rs::rand::fill(bytes.as_mut()).map_err(|_| UNAVAILABLE)?;
+            let code = hex::encode(bytes.as_ref());
+            let hash = recovery_digest(&code);
+            codes.recovery_codes.push(code);
+            if hashes.contains(&hash) {
+                return Err(UNAVAILABLE);
+            }
+            hashes.push(hash);
+        }
+        Ok((codes, hashes))
+    }
+}
+
+fn recovery_digest(code: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"mira-reference-recovery-v1:");
+    digest.update(code.as_bytes());
+    hex::encode(digest.finalize())
+}
+
 pub(super) async fn confirm(
     State(state): State<LoginState>,
     headers: HeaderMap,
     Json(input): Json<ConfirmInput>,
-) -> Result<StatusCode, HttpError> {
+) -> Result<Json<RecoveryCodes>, HttpError> {
     let enrollment = Enrollment::authenticate(&state, &headers).await?;
     if input.enrollment_id.len() != 32
         || !input
@@ -285,6 +340,7 @@ pub(super) async fn confirm(
         &input.enrollment_id,
         &input.code,
     )?;
+    let (codes, hashes) = RecoveryCodes::issue()?;
     let mut response = database::request(
         state
             .db
@@ -293,6 +349,7 @@ pub(super) async fn confirm(
             .bind(("session_id", enrollment.session))
             .bind(("token_hash", enrollment.token_hash))
             .bind(("enrollment_id", input.enrollment_id))
+            .bind(("recovery_hashes", hashes))
             .bind(("step", step)),
     )
     .await?
@@ -302,7 +359,7 @@ pub(super) async fn confirm(
     if updated.is_empty() {
         return Err(NO_ENROLLMENT);
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(codes))
 }
 
 #[derive(Deserialize)]
@@ -324,18 +381,7 @@ pub(super) async fn verify_login(
     Json(input): Json<LoginInput>,
 ) -> Result<SessionResponse, HttpError> {
     let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
-    let mut response = database::request(
-        state
-            .db
-            .query(RESERVE_LOGIN_ATTEMPT)
-            .bind(("token_hash", token_hash.clone()))
-            .bind(("max_attempts", MAX_ATTEMPTS)),
-    )
-    .await?
-    .check()
-    .map_err(|_| UNAVAILABLE)?;
-    let pending: Vec<PendingSession> = response.take(0).map_err(|_| UNAVAILABLE)?;
-    let pending = pending.into_iter().next().ok_or(UNAUTHORIZED)?;
+    let pending = reserve_login_attempt(&state, &token_hash).await?;
     let factor = RecordId::new("mira_totp", pending.owner.key.clone());
     let mut response = database::request(
         state
@@ -344,7 +390,7 @@ pub(super) async fn verify_login(
                 "SELECT VALUE ciphertext FROM ONLY $factor
                  WHERE verified_at != NONE AND enrollment_id = $enrollment_id",
             )
-            .bind(("factor", factor.clone()))
+            .bind(("factor", factor))
             .bind(("enrollment_id", pending.totp_enrollment_id.clone())),
     )
     .await?
@@ -358,21 +404,76 @@ pub(super) async fn verify_login(
         &pending.totp_enrollment_id,
         &input.code,
     )?;
+    complete_login(&state, pending, token_hash, SecondFactor::Totp(step)).await
+}
 
+pub(super) async fn recover_login(
+    State(state): State<LoginState>,
+    headers: HeaderMap,
+    Json(input): Json<LoginInput>,
+) -> Result<SessionResponse, HttpError> {
+    let code = Zeroizing::new(input.code);
+    let token_hash = sessions::cookie_digest(&headers)?.ok_or(UNAUTHORIZED)?;
+    let pending = reserve_login_attempt(&state, &token_hash).await?;
+    if code.len() != RECOVERY_BYTES * 2
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(INVALID_RECOVERY_CODE);
+    }
+    let hash = recovery_digest(&code);
+    complete_login(&state, pending, token_hash, SecondFactor::Recovery(hash)).await
+}
+
+async fn reserve_login_attempt(
+    state: &LoginState,
+    token_hash: &str,
+) -> Result<PendingSession, HttpError> {
+    let mut response = database::request(
+        state
+            .db
+            .query(RESERVE_LOGIN_ATTEMPT)
+            .bind(("token_hash", token_hash.to_owned()))
+            .bind(("max_attempts", MAX_ATTEMPTS)),
+    )
+    .await?
+    .check()
+    .map_err(|_| UNAVAILABLE)?;
+    let pending: Vec<PendingSession> = response.take(0).map_err(|_| UNAVAILABLE)?;
+    pending.into_iter().next().ok_or(UNAUTHORIZED)
+}
+
+enum SecondFactor {
+    Totp(i64),
+    Recovery(String),
+}
+
+async fn complete_login(
+    state: &LoginState,
+    pending: PendingSession,
+    token_hash: String,
+    proof: SecondFactor,
+) -> Result<SessionResponse, HttpError> {
+    let (step, recovery_hash, invalid) = match proof {
+        SecondFactor::Totp(step) => (Some(step), None, INVALID_CODE),
+        SecondFactor::Recovery(hash) => (None, Some(hash), INVALID_RECOVERY_CODE),
+    };
+    let factor = RecordId::new("mira_totp", pending.owner.key.clone());
+    let session = RecordId::new("mira_session", pending.owner.key.clone());
     let (token, new_hash) = sessions::new_token();
     let mut response = database::request(
         state
             .db
             .query(COMPLETE_LOGIN)
             .bind(("factor", factor))
-            .bind((
-                "session_id",
-                RecordId::new("mira_session", pending.owner.key),
-            ))
+            .bind(("session_id", session))
+            .bind(("owner", pending.owner))
             .bind(("enrollment_id", pending.totp_enrollment_id))
             .bind(("token_hash", token_hash))
             .bind(("new_hash", new_hash))
-            .bind(("step", step)),
+            .bind(("step", step))
+            .bind(("recovery_hash", recovery_hash)),
     )
     .await?
     .check()
@@ -382,7 +483,7 @@ pub(super) async fn verify_login(
         .map_err(|_| UNAVAILABLE)?
         != Some(true)
     {
-        return Err(INVALID_CODE);
+        return Err(invalid);
     }
     sessions::session_response(StatusCode::NO_CONTENT, &token, 1800)
 }

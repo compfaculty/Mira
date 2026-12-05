@@ -1,4 +1,4 @@
-"""Exercise enrollment and two-factor sign-in in a disposable reference app."""
+"""Exercise enrollment, two-factor sign-in, and recovery in a disposable app."""
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+from threading import Barrier
 import time
 from xml.etree import ElementTree
 
@@ -15,6 +16,7 @@ from session_http import login, request, session_cookie
 START = "/totp/enroll"
 CONFIRM = "/totp/enroll/confirm"
 VERIFY = "/login/totp"
+RECOVER = "/login/recovery"
 
 
 def start(cookie, password):
@@ -31,6 +33,7 @@ def setup(cookie, password):
     assert headers["Cache-Control"] == "no-store"
     assert headers["Content-Type"] == "application/json"
     data = json.loads(body)
+    assert "recovery_codes" not in data
     assert len(data["enrollment_id"]) == 32
     assert len(base64.b32decode(data["setup_key"])) == 20
     svg = ElementTree.fromstring(data["qr_svg"])
@@ -56,15 +59,74 @@ def codes(data, step=None):
     return at(step), wrong
 
 
-def confirm(cookie, data, code, **kwargs):
+def confirm_response(cookie, data, code, **kwargs):
     return request(
         "POST", CONFIRM, cookie=cookie,
         payload={"enrollment_id": data["enrollment_id"], "code": code}, **kwargs,
-    )[0]
+    )
+
+
+def confirm(cookie, data, code, **kwargs):
+    return confirm_response(cookie, data, code, **kwargs)[0]
+
+
+def recovery_codes(response):
+    status, headers, body = response
+    assert status == 200, status
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Content-Type"] == "application/json"
+    data = json.loads(body)
+    assert data.keys() == {"recovery_codes"}
+    codes = data["recovery_codes"]
+    assert len(codes) == len(set(codes)) == 8
+    assert all(len(code) == 32 and len(bytes.fromhex(code)) == 16 for code in codes)
+    return codes
 
 
 def verify_code(cookie, code, **kwargs):
     return request("POST", VERIFY, cookie=cookie, payload={"code": code}, **kwargs)
+
+
+def recover(cookie, code, **kwargs):
+    return request("POST", RECOVER, cookie=cookie, payload={"code": code}, **kwargs)
+
+
+def check_recovery(alice_password, bob_password, codes):
+    first, second, *_ = codes
+    assert recover(None, first)[0] == 401
+    bob = login("bob", bob_password, pending=True)
+    assert recover(bob, first)[0] == 422
+    alice = login("alice", alice_password, pending=True)
+    assert recover(alice, first, origin=None)[0] == 403
+    assert recover(alice, "invalid")[0] == 422
+    assert request("GET", "/items/unknown", cookie=alice)[0] == 401
+
+    ready = Barrier(2, timeout=5)
+
+    def redeem():
+        ready.wait()
+        return recover(alice, first)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        futures = [workers.submit(redeem) for _ in range(2)]
+        results = [future.result() for future in futures]
+    statuses = sorted(result[0] for result in results)
+    assert statuses in ([204, 401], [204, 422], [204, 503]), statuses
+    complete = session_cookie(next(headers for status, headers, _ in results if status == 204), 1800)
+    assert complete != alice
+    assert request("GET", "/items/unknown", cookie=alice)[0] == 401
+    assert recover(complete, second)[0] == 401
+    status, _, body = request("POST", "/items", cookie=complete, payload={"title": "Recovered"})
+    assert status == 201, status
+    assert request("DELETE", "/items/" + json.loads(body)["id"], cookie=complete)[0] == 204
+
+    alice = login("alice", alice_password, pending=True)
+    assert recover(alice, first)[0] == 422
+    for _ in range(4):
+        assert verify_code(alice, "invalid")[0] == 422
+    assert recover(alice, second)[0] == 401
+    alice = login("alice", alice_password, pending=True)
+    assert recover(alice, second)[0] == 204
 
 
 def check_sign_in(password, old_cookie, other_cookie, enrolled, used_code, used_step):
@@ -131,9 +193,11 @@ def verify():
     step = int(time.time()) // 30
     valid, _ = codes(alice_setup, step)
     with ThreadPoolExecutor(max_workers=2) as workers:
-        futures = [workers.submit(confirm, alice, alice_setup, valid) for _ in range(2)]
-        results = sorted(result.result() for result in futures)
-    assert results in ([204, 401], [204, 409], [204, 503]), results
+        futures = [workers.submit(confirm_response, alice, alice_setup, valid) for _ in range(2)]
+        responses = [future.result() for future in futures]
+    results = sorted(response[0] for response in responses)
+    assert results in ([200, 401], [200, 409], [200, 503]), results
+    alice_codes = recovery_codes(next(response for response in responses if response[0] == 200))
     check_sign_in(alice_password, alice, bob, alice_setup, valid, step)
     assert confirm(alice, alice_setup, valid) == 401
 
@@ -151,10 +215,11 @@ def verify():
         assert confirm(bob, replacement, wrong) == 422
     valid, _ = codes(replacement)
     assert confirm(bob, replacement, valid) == 409
-    recovery = setup(bob, bob_password)
-    valid, _ = codes(recovery)
-    assert confirm(bob, recovery, valid) == 204
-    print("TOTP enrollment, pending-session denial, cookie rotation, and replay checks passed")
+    final_setup = setup(bob, bob_password)
+    valid, _ = codes(final_setup)
+    recovery_codes(confirm_response(bob, final_setup, valid))
+    check_recovery(alice_password, bob_password, alice_codes)
+    print("TOTP enrollment, pending-session denial, recovery, and concurrent replay checks passed")
 
 
 if __name__ == "__main__":

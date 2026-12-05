@@ -161,7 +161,7 @@ python3 -B examples/reference-app/tests/session_http.py
 
 ### Enroll an authenticator app
 
-Apply the reference database migrations through 0005, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
+Apply the reference database migrations through 0006, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
 
 ```sh
 cargo run --locked -p mira-reference-app --features totp
@@ -170,18 +170,20 @@ cargo run --locked -p mira-reference-app --features totp
 Sign in and send your session cookie and `Origin: http://127.0.0.1:3000` on both requests.
 
 1. Send `POST /totp/enroll` with a JSON `password` field to verify your password again. The 201 response contains `enrollment_id`, a locally rendered `qr_svg`, and a manual `setup_key`. View the SVG locally and scan it with your authenticator, or enter the setup key. Treat both as credentials. The response uses `Cache-Control: no-store`.
-2. Send `POST /totp/enroll/confirm` with the `enrollment_id` and the six-digit `code` as JSON strings. A valid code activates the factor and returns 204. Invalid codes return 422. Pending enrollment expires after five minutes or five confirmation attempts. Start again with your password if it expires or you sign in again.
+2. Send `POST /totp/enroll/confirm` with the `enrollment_id` and the six-digit `code` as JSON strings. A valid code activates the factor and returns 200 with a JSON `recovery_codes` array of eight single-use codes. Save them from this one-time, non-cacheable response. The database stores only their hashes. Invalid codes return 422. Pending enrollment expires after five minutes or five confirmation attempts. Start again with your password if it expires or you sign in again.
 
-Activation invalidates the password-only cookie. Sign in again and complete the authenticator challenge with a code from a later time step.
+Activation invalidates the password-only cookie. Sign in again and complete the authenticator challenge with a code from a later time step or a recovery code. Enrollments created before migration 0006 continue to use TOTP. Recovery code generation for existing enrollments requires a future factor-management flow.
 
 ### Sign in with an authenticator app
 
 1. Send `POST /login` with your username and password. An enrolled account receives 202 and a five-minute pending cookie. The pending cookie can verify a code or sign out. Protected routes require a completed session.
 2. Send `POST /login/totp` with the pending cookie, the same loopback Origin header, and a JSON `code` string containing six digits. Success returns 204 with a rotated cookie valid for 30 minutes. Invalid or previously accepted time steps return 422. A missing, expired, or exhausted pending session returns 401. Sign in with your password again after five verification attempts or five minutes.
 
-Verification accepts the current 30-second step or either adjacent step. Each successful verification persists its step, and subsequent verifications must use a newer step. The one-password-attempt-per-second process limit applies when opening another challenge. Enrolled accounts require a build with `--features totp` for new sign-ins. Recovery and factor reset are outside this flow.
+Verification accepts the current 30-second step or either adjacent step. Each successful TOTP verification persists its step, and subsequent TOTP verifications must use a newer step. The one-password-attempt-per-second process limit applies when opening another challenge. Enrolled accounts require a build with `--features totp` for new sign-ins.
 
-Run the enrollment and sign-in regression with fresh synthetic `alice` and `bob` accounts using the disposable session test fixture.
+To use a recovery code, send `POST /login/recovery` with the pending cookie, the same loopback Origin header, and a JSON `code` string containing one of the 32-character lowercase hexadecimal codes. Success returns 204 and a rotated session cookie. Invalid or spent codes return 422. Both methods share the five-attempt budget for the pending cookie. The successful transaction deletes the spent hash and records the account and redemption time in the recovery audit table.
+
+Run the enrollment, sign-in, and recovery regression with fresh synthetic `alice` and `bob` accounts using the disposable session test fixture.
 
 ```sh
 python3 -B examples/reference-app/tests/totp_http.py

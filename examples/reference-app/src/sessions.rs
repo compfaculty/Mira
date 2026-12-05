@@ -110,6 +110,7 @@ pub(super) fn router(
     #[cfg(feature = "totp")]
     let app = app
         .route("/login/totp", post(crate::totp::verify_login))
+        .route("/login/recovery", post(crate::totp::recover_login))
         .route("/totp/enroll", post(crate::totp::start))
         .route("/totp/enroll/confirm", post(crate::totp::confirm));
     app.layer(DefaultBodyLimit::max(4096))
