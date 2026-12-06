@@ -23,6 +23,18 @@ A relation target can be looked up only through its own registered slug.
 - Audit mutation metadata with principal, resource, action, time, outcome and correlation ID. Redact sensitive values; configurable retention. Fail safely if a required audit write cannot be committed.
 - Secure escaping, content security policy, bounded query cost, explicit upload limits and no untrusted template evaluation. The [proposed UI strategy](../adr/0005-admin-ui-strategy.md) recommends starting with server-rendered HTML and is pending owner approval.
 
+## Server contract
+
+M3-02a adds [`AdminService`](../../crates/mira-admin/src/service.rs) and [validated inputs](../../crates/mira-admin/src/input.rs).
+The transport supplies current authenticated identity and a server-owned correlation ID. A model grant and an action scope are required for every operation. Direct record access also requires a record-ID grant before storage is called. Mutation flags are explicit model opt-ins. The store applies tenant and row predicates before pagination and during record access and mutation. A mutation must also enforce scope on the resulting state and authorize referenced relation targets through ordinary application services.
+
+- List input accepts a positive decimal page number or an opaque cursor of up to 256 ASCII letters, digits, underscores, or hyphens. The page size uses the model's configured bounds and a ceiling of 1,000. Offset pagination stops at an offset of 100,000. The adapter validates cursors against the current query and scope and binds search and filter values as data.
+- Search text accepts 1 to 256 Unicode scalar values without control characters. An absent search field uses the registered search capability. Sort direction is exactly `asc` or `desc`.
+- Create requires every required editable field. Update requires at least one editable field. Values use inclusive descriptor bounds. String fields without a maximum use 4,096 Unicode scalar values or their declared minimum if higher. Strings reject control characters. Timestamps use UTC Gregorian `YYYY-MM-DDTHH:MM:SS[.fraction]Z` with 1 to 9 digits when a fraction is present. Seconds range from 00 to 59 and years from 0001 to 9999. Record and relation IDs are 1 to 128 ASCII letters, digits, underscores, or hyphens with an alphanumeric first character.
+- Audit entries store metadata and accepted editable field names. Audit staging failure aborts the mutation transaction. The store commits the model change and audit entry atomically. Scoped not-found, stale, and application-rejected attempts can commit an audit entry with an empty field list. Operations rejected during authorization or validation return before calling the store.
+
+M3-02b covers rendering after ADR 0005 approval. M3-02c covers the SurrealDB adapter and HTTP verification.
+
 ## P1 functionality
 
 Relations with bounded lookups, custom registered actions, bulk updates, export, optimistic concurrency, richer permissions, and optional admin views for users, jobs, workflows and agents. Exports and bulk actions require explicit authorization and resource limits. Agent admin views may expose state, events, budget and approval controls, but not secrets or unrestricted prompts/tool outputs.

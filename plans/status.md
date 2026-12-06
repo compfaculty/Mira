@@ -547,7 +547,26 @@ cargo test -p mira-admin --locked --offline -j 2
 git diff --exit-code -- Cargo.lock
 ```
 
-The lockfile diff command exited 0 after the original lockfile was restored.
+The lockfile diff command exited 0 after the original lockfile was restored. The current checkout includes the local `mira-admin` entry. [Current locked checks](#m3-02a-admin-server-contract)
+
+## M3-02a admin server contract
+
+`mira-admin` validates bounded list queries and typed create and update inputs using the registry's field capabilities. The service checks model and action grants and direct record-ID grants before storage. The store contract applies tenant and row predicates during reads and writes. Mutations stage metadata-only audit in the same transaction as model changes. [Admin server contract](../docs/specs/admin.md#server-contract)
+
+Eight new synthetic tests cover scoped list and detail, create/update/delete, field and query tampering, model/action/record denials, stale and missing targets, audit redaction, and rollback on audit or commit failure. Independent review examined the authorization gates, projection and redaction, and transaction failure paths. It found no blocking issues. M3-02b rendering awaits ADR 0005 approval. M3-02c will verify real adapter scope enforcement, audit durability, and the HTTP matrix.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-admin --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+git diff --check
+git diff --exit-code -- Cargo.lock
+```
+
+Each command exited 0. The workspace suite passed 26 tests with one existing ignored shutdown fixture. The focused suite passed 21 tests. The doc-test run found zero doctests. `cargo tree -p mira-admin --locked --offline` exited 0 and listed only `mira-admin`. Cargo audit, deny, and vet were unavailable locally. The dependency manifests and lockfile have no changes.
 
 ## Canceled multi-engine coding agent pilot
 

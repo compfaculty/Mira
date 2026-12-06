@@ -1,14 +1,18 @@
-//! Opt-in model metadata for Mira administration.
+//! Opt-in model metadata and server-side administration contracts.
 //!
 //! An application registers static descriptors at startup. Request code resolves
-//! names through the registry and a field capability. Action flags are model
-//! configuration. Callers must also enforce principal, action, and record policy.
+//! names through the registry and a field capability. Use [AdminService] to
+//! enforce policy, validate query and mutation input, and stage mutation audit.
 
 #![forbid(unsafe_code)]
 
 mod descriptor;
+mod input;
+mod service;
 
 pub use descriptor::*;
+pub use input::*;
+pub use service::*;
 
 use std::collections::BTreeMap;
 use std::fmt;
