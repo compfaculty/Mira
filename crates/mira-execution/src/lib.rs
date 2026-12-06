@@ -9,6 +9,7 @@ mod definition;
 mod state;
 mod store;
 mod worker;
+pub mod workflow;
 
 pub use definition::*;
 #[cfg(feature = "surrealdb")]

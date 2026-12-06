@@ -1,6 +1,9 @@
 //! Durable job storage for a selected SurrealDB database over the remote SDK.
 
 mod row;
+mod workflow;
+
+pub use workflow::{SurrealWorkflowStore, WORKFLOW_SCHEMA_V1};
 
 use self::row::{Definition, Progress, Row, datetime, db_id, job_id, kind};
 use super::{JobRecord, State};
@@ -114,7 +117,7 @@ impl SurrealJobStore {
     async fn read_job(&self, id: RecordId) -> ResultInTx<Option<VersionedJob>> {
         let row: Option<Row> = fetch(
             self.db
-                .query("SELECT id, definition, progress, revision FROM ONLY $job")
+                .query("SELECT id, definition, progress, revision, workflow_owned FROM ONLY $job")
                 .bind(("job", id)),
             0,
         )
@@ -233,6 +236,7 @@ impl SurrealJobStore {
 struct VersionedJob {
     record: JobRecord,
     revision: i64,
+    workflow_owned: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -464,6 +468,9 @@ impl JobStore for SurrealJobStore {
                 .read_job(id.clone())
                 .await?
                 .ok_or(JobError::RedriveDenied)?;
+            if row.workflow_owned {
+                return Err(JobError::RedriveDenied.into());
+            }
             let now = self.clock().await?;
             let audit = row
                 .record

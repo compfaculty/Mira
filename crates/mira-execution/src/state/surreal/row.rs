@@ -30,7 +30,7 @@ pub(super) fn datetime(value: SystemTime) -> Result<Datetime, JobError> {
     Datetime::from_timestamp(seconds, since_epoch.subsec_nanos()).ok_or(JobError::LimitExceeded)
 }
 
-#[derive(SurrealValue)]
+#[derive(Clone, PartialEq, Eq, SurrealValue)]
 #[surreal(crate = "surrealdb::types")]
 pub(super) struct Definition {
     name: String,
@@ -66,7 +66,7 @@ impl Definition {
         }
     }
 
-    fn decode(&self) -> Result<JobDefinition, JobError> {
+    pub(super) fn decode(&self) -> Result<JobDefinition, JobError> {
         let key = JobKey::new(JobName::new(&self.name)?, self.version)?;
         let retry = RetryPolicy::new(
             self.max_attempts,
@@ -205,6 +205,7 @@ pub(super) struct Row {
     payload: Option<Bytes>,
     progress: Progress,
     revision: i64,
+    workflow_owned: Option<bool>,
 }
 
 impl Row {
@@ -241,6 +242,7 @@ impl Row {
         }
         Ok(VersionedJob {
             revision: self.revision,
+            workflow_owned: self.workflow_owned.unwrap_or(false),
             record: JobRecord {
                 id,
                 definition,

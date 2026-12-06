@@ -76,10 +76,17 @@ impl NewJob {
         payload: Vec<u8>,
         idempotency_key: Option<EnqueueKey>,
     ) -> Result<Self, JobError> {
-        let definition = registry.definition(key)?;
+        Self::from_definition(registry.definition(key)?.clone(), payload, idempotency_key)
+    }
+
+    pub(crate) fn from_definition(
+        definition: JobDefinition,
+        payload: Vec<u8>,
+        idempotency_key: Option<EnqueueKey>,
+    ) -> Result<Self, JobError> {
         definition.check_payload(&payload)?;
         Ok(Self {
-            definition: definition.clone(),
+            definition,
             payload: payload.into(),
             idempotency_key,
         })

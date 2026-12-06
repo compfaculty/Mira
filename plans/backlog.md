@@ -26,7 +26,7 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M3-01 | M3 | Admin metadata registration — implemented | Explicit model descriptors validated. `Cargo.lock` includes the local `mira-admin` package. [Evidence](status.md#m3-01-admin-metadata-registration) |
 | M3-02 | M3 | Admin list/forms/mutations — implemented | The TOTP reference and generated apps serve owner-scoped item CRUD with session-bound CSRF, accessible server-rendered forms, and atomic SurrealDB audit. [Evidence](status.md#m3-02c-mounted-admin-and-surrealdb-audit) |
 | M4-01 | M4 | Durable job contract — done | M4-01a delivers the contract and worker. M4-01b verifies fenced recovery, outbox deduplication, and transactional redrive against a restarted SurrealDB server. [Contract](status.md#m4-01a-job-contract-and-worker) · [Database verification](status.md#m4-01b-surrealdb-job-store-and-restart) |
-| M4-02 | M4 | Minimal workflow | Persisted steps and event wait recovery |
+| M4-02 | M4 | Minimal workflow — done | Versioned job steps and named event waits recover from persisted cursors and receipts across SurrealDB restarts. [Evidence](status.md#m4-02-durable-workflows) |
 | M5-01 | M5 | Infinity local spike | Pinned runtime + fake provider; recovery evidence |
 | M5-02 | M5 | Mira adapter and policy | Typed tools, approvals, budgets, cancellation |
 | M5-03 | M5 | Agent admin view and optional profiles | Authorized status/controls; no-AI graph verified |

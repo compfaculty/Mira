@@ -1,5 +1,8 @@
 #![cfg(feature = "surrealdb")]
 
+#[path = "surreal_restart/workflow.rs"]
+mod workflow_tests;
+
 use mira_execution::{surreal::*, *};
 use std::future::pending;
 use std::net::TcpListener;
@@ -22,6 +25,8 @@ const ROOT_PASSWORD: &str = "synthetic-execution-root";
 const WORKER_PASSWORD: &str = "synthetic-execution-worker";
 const NS: &str = "mira_execution_fixture";
 const TIMEOUT: Duration = Duration::from_secs(5);
+// Server startup releases the ephemeral port before the child can bind it.
+static FIXTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct Server {
     binary: PathBuf,
@@ -105,7 +110,7 @@ impl Server {
         db
     }
 
-    async fn worker(&self) -> Arc<SurrealJobStore> {
+    async fn runtime(&self) -> Surreal<Client> {
         let db = Surreal::new::<Ws>(self.address.as_str()).await.unwrap();
         db.signin(Database {
             namespace: NS.into(),
@@ -116,7 +121,11 @@ impl Server {
         .await
         .unwrap();
         db.use_ns(NS).use_db(NS).await.unwrap();
-        Arc::new(SurrealJobStore::new(&db, TIMEOUT).unwrap())
+        db
+    }
+
+    async fn worker(&self) -> Arc<SurrealJobStore> {
+        Arc::new(SurrealJobStore::new(&self.runtime().await, TIMEOUT).unwrap())
     }
 }
 
@@ -246,6 +255,7 @@ async fn count(db: &Surreal<Client>, table: &str) -> u64 {
 #[tokio::test]
 #[ignore = "requires the approved SurrealDB binary and an isolated loopback environment"]
 async fn live_database_restart_and_transactional_contract() {
+    let _fixture = FIXTURE_LOCK.lock().await;
     let binary = std::env::var_os("MIRA_EXECUTION_SURREAL_BINARY")
         .expect("set MIRA_EXECUTION_SURREAL_BINARY");
     let mut server = Server::new(Path::new(&binary)).await;

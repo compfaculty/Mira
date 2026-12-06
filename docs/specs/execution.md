@@ -56,9 +56,19 @@ The adapter uses the Rust state machine to evaluate a persisted snapshot. Each w
 
 Run the server with durable storage and a clock that does not step backward, including across restarts. A backward clock step between operations can make a wall-clock lease appear live again. Retain the job sequence together with the job, enqueue-key, outbox, and audit tables. Persisted enqueue-key rows carry the job ID. The outbox retains the original bytes for conflict checking after delivery. Applications provide the publisher and destination-side idempotency. This adapter and the in-memory fixture expose the same delivery contract.
 
-## Durable workflows
+## M4-02 durable workflows
 
-Workflow waits release active worker resources. Persist waiting state, event cursor and audit correlation before acknowledgement. A deterministic workflow cannot simply replay arbitrary nondeterministic code. Persist outcomes or use explicit versioned state transitions. Specify migration semantics before changing a workflow definition used by live runs. The first release may support a small persisted sequence rather than a general DAG engine.
+A workflow is an immutable, versioned, linear plan of 1–32 steps. A step either runs a registered durable job or waits for a named event. The plan persists each job's version, input, and retry and lease policies. The aggregate job input limit is 1 MiB. Use a new workflow version and run ID for a changed plan. Starting the same run ID with the same plan returns the existing status. Reusing a run ID with different data returns an idempotency conflict. The run ID also correlates its event receipts and checkpoints.
+
+Apply the workflow schema after the job schema. Use the same trusted, scoped SurrealDB database session as the job adapter. Applications authorize workflow operations, including reads and signals, against the run's scope before invoking the store. [Workflow schema](../../crates/mira-execution/migrations/0002_workflows.surql)
+
+- A run starts ready at cursor 0. `advance` drives one transition for a known run. `advance_next` discovers one ready run or one whose current job has settled. The application controls polling and runs the normal job worker separately.
+- When a job step starts, the store commits the job creation, ownership marker, and workflow cursor state together. The job uses the regular attempt-fenced worker and outbox contract. The run and step own job creation, so workflow jobs use the workflow's deduplication scope. The store checkpoints a successful job and advances. If its job fails or is cancelled, the run becomes terminal and records that outcome. Workflow-owned terminal jobs reject redrive, including a legacy writer that attempts the terminal-state transition.
+- A wait persists its zero-based step position and event name. It consumes no job worker slot. A signal names the run, expected step, event name, and caller-supplied event ID. Signal payloads are limited to 1 MiB. Only the currently open wait can accept a new event. An early, late, or misaddressed event returns `InvalidState`. The producer can retry an early event once its wait opens.
+- Acceptance commits the event receipt, checkpoint, and cursor advancement in one transaction. A verbatim redelivery returns the existing receipt even after the run settles. Reusing a run-scoped event ID with different step, name, or payload bytes returns an idempotency conflict. A previous event cannot advance a later wait with the same name.
+- Checkpoints expose committed job outcomes and accepted event bytes. Subsequent jobs use the inputs captured in the plan. The terminal cursor equals the plan length on success and stays at the failed job on failure. Each mutation checks the run revision, and retries use the adapter's bounded conflict policy.
+
+Recover by polling persisted state. Keep registered job versions available while existing workflows can still reach them. External effects retain the job store's at-least-once delivery semantics and require stable effect keys.
 
 ## Agent runtime
 

@@ -677,7 +677,33 @@ shasum -a 256 /private/tmp/mira-pebble-digest-check.OCFGwc/surreal
 MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal cargo test -p mira-execution --features surrealdb --test surreal_restart --locked --offline -j 2 -- --ignored --nocapture
 ```
 
-Independent review checked the revision guard, expiry timing, and atomic effect and audit writes. The final design performs the expiry check and commit in one database request and keeps the adapter's database session scoped independently of the caller's session. Workflow recovery remains open in M4-02.
+Independent review checked the revision guard, expiry timing, and atomic effect and audit writes. The final design performs the expiry check and commit in one database request and keeps the adapter's database session scoped independently of the caller's session. [M4-02 workflow recovery](#m4-02-durable-workflows)
+
+## M4-02 durable workflows
+
+The SurrealDB execution adapter persists immutable linear plans, job outcomes, named waits, event receipts, and cursors. Workflow polling discovers actionable runs from storage. Each step activation and event acceptance commits in one revision-guarded transaction. Workflow job steps reuse the existing job worker and outbox. No dependency or lockfile changes were required. [Workflow specification](../docs/specs/execution.md#m4-02-durable-workflows)
+
+The offline local commands below each exited 0 on ARM64 macOS with Rust 1.100.0. The default workspace passed 54 tests with the existing shutdown fixture ignored. The SurrealDB feature suite passed 17 tests and left the two live restart fixtures for explicit invocation. The doc-test run found zero doctests. Cargo audit, deny, and vet were unavailable locally.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-execution/surrealdb,mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo test --workspace --doc --locked --offline --features mira-execution/surrealdb -j 2
+git diff --check
+git diff --exit-code -- Cargo.lock
+```
+
+The digest matched ADR 0004. Both live tests passed in 4.00 seconds in a network-disabled Linux ARM64 container using the approved SurrealDB 4.0.1 binary, SurrealKV synchronous writes, and Rust 1.100.0. The workflow fixture applied migration 0002 over a populated job schema and settled the existing job. It restarted the database after job settlement, after persisting a wait, and after event acceptance. A fresh session discovered a runnable workflow, recovered its job checkpoint, resumed the wait, and deduplicated the accepted event after restart. It also verified concurrent advancement, concurrent and out-of-order events, event rollback on checkpoint failure, and the database's terminal guard against legacy job writers. The existing lease and outbox restart fixture also passed. Server lifecycles are serialized in the suite after an earlier parallel startup produced a connection refusal. Each fixture still runs its application-level race tests concurrently.
+
+```sh
+shasum -a 256 /private/tmp/mira-pebble-digest-check.OCFGwc/surreal
+MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal cargo test -p mira-execution --features surrealdb --test surreal_restart --locked --offline -j 2 -- --ignored --nocapture
+```
+
+Independent review checked the revision guard, event scope and ownership receipts. The adapter uses application-driven polling of persisted state. Event producers can retry early deliveries against their exact wait position.
 
 ## Work log
 
