@@ -11,6 +11,8 @@ mod store;
 mod worker;
 
 pub use definition::*;
+#[cfg(feature = "surrealdb")]
+pub use state::surreal;
 pub use state::*;
 pub use store::*;
 pub use worker::*;

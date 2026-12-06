@@ -650,7 +650,34 @@ cargo test --workspace --doc --locked --offline -j 2
 git diff --check
 ```
 
-Independent source review checked lease and cancellation guards, outbox staging, and redrive authorization. The implementation exposes the full enqueue-time policy to adapters, checks the confirmed lease window at handler entry, and documents the store's separate fence and cancellation errors. `cargo tree -p mira-execution --locked --offline -e normal,build` exited 0 and resolved the existing Tokio 1.54.1 pin and its already locked support crates. The lockfile adds only the local crate entry. Cargo audit, deny, and vet were unavailable locally. Recovery evidence is in-memory. M4-01b still needs verification against the persistence backend.
+Independent source review checked lease and cancellation guards, outbox staging, and redrive authorization. The implementation exposes the full enqueue-time policy to adapters, checks the confirmed lease window at handler entry, and documents the store's separate fence and cancellation errors. `cargo tree -p mira-execution --locked --offline -e normal,build` exited 0 and resolved the existing Tokio 1.54.1 pin and its already locked support crates. The lockfile adds only the local crate entry. Cargo audit, deny, and vet were unavailable locally. This slice’s recovery evidence is in-memory. [M4-01b database verification](#m4-01b-surrealdb-job-store-and-restart)
+
+## M4-01b SurrealDB job store and restart
+
+The opt-in SurrealDB adapter uses the M4-01a state machine and a persisted revision to fence each write. The guarded job update and any outbox or redrive audit insert commit in the same server-side transaction. Conflict retries are bounded. The only lockfile change is the optional edge to the existing SurrealDB SDK pin. The default execution graph resolves Tokio only. The adapter requires a trusted worker principal scoped to a dedicated database and a server clock that does not step backward. [Execution specification](../docs/specs/execution.md#surrealdb-adapter)
+
+The offline local commands below each exited 0 on ARM64 macOS using Rust 1.100.0. The default workspace suite passed 53 tests with the existing shutdown fixture ignored. The SurrealDB feature suite passed the 16 core execution tests and left the live fixture for explicit invocation. The doc-test run found zero doctests. Cargo audit, deny, and vet were unavailable locally.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-execution/surrealdb,mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo test --workspace --doc --locked --offline --features mira-execution/surrealdb -j 2
+cargo tree -p mira-execution --locked --offline -e normal,build --depth 1
+cargo tree -p mira-execution --locked --offline --features surrealdb -e normal,build --depth 1
+git diff --check
+```
+
+The retained server binary matched the ADR 0004 SHA-256. The live check exited 0 with one test passed in 2.63 seconds. It ran in a network-disabled Linux ARM64 container with the approved SurrealDB 4.0.1 binary, SurrealKV synchronous writes and Rust 1.100.0. The fixture killed the database process after the first worker staged an effect, then restarted it on the same data directory. A fresh worker reclaimed the persisted lease and ran attempt 2. Attempt 1 was rejected while attempt 2 was still running, and attempt 2 deduplicated the persisted effect. The fixture also verified migration replay without sequence reset, concurrent enqueue deduplication, one winner across eight racing claims, conflicting outbox bytes, cancellation racing with effect staging, retry exhaustion, redrive authorization and audit rollback.
+
+```sh
+shasum -a 256 /private/tmp/mira-pebble-digest-check.OCFGwc/surreal
+MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal cargo test -p mira-execution --features surrealdb --test surreal_restart --locked --offline -j 2 -- --ignored --nocapture
+```
+
+Independent review checked the revision guard, expiry timing, and atomic effect and audit writes. The final design performs the expiry check and commit in one database request and keeps the adapter's database session scoped independently of the caller's session. Workflow recovery remains open in M4-02.
 
 ## Work log
 

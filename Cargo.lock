@@ -1672,6 +1672,7 @@ version = "0.1.0"
 name = "mira-execution"
 version = "0.1.0"
 dependencies = [
+ "surrealdb",
  "tokio",
 ]
 

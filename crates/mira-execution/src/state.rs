@@ -5,6 +5,9 @@ use crate::{
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+#[cfg(feature = "surrealdb")]
+pub mod surreal;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {
     Queued,
@@ -46,6 +49,10 @@ pub struct JobRecord {
 
 impl JobRecord {
     pub fn new(id: JobId, job: NewJob) -> Self {
+        Self::from_request(id, &job)
+    }
+
+    fn from_request(id: JobId, job: &NewJob) -> Self {
         Self {
             id,
             definition: job.definition().clone(),
