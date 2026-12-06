@@ -8,7 +8,7 @@ publish.workspace = true
 [features]
 acme = ["mira/acme"]
 surrealdb = ["axum/json", "dep:hex", "dep:rand", "dep:serde", "dep:sha2", "dep:surrealdb", "tokio/sync", "tokio/time"]
-totp = ["surrealdb", "dep:aws-lc-rs", "dep:qrcode", "dep:totp-rs", "dep:zeroize"]
+totp = ["surrealdb", "mira/admin", "dep:aws-lc-rs", "dep:qrcode", "dep:totp-rs", "dep:zeroize"]
 
 [dependencies]
 axum.workspace = true

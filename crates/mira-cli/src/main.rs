@@ -22,6 +22,7 @@ macro_rules! profile_file {
 
 const PROFILE_FILES: &[(&str, &str)] = &[
     profile_file!("src/admin.rs"),
+    profile_file!("src/admin/store.rs"),
     profile_file!("src/database.rs"),
     profile_file!("src/items.rs"),
     profile_file!("src/login_limit.rs"),
@@ -37,6 +38,7 @@ const PROFILE_FILES: &[(&str, &str)] = &[
     profile_file!("migrations/0007_factor_reset.surql"),
     profile_file!("migrations/0008_admin_policy.surql"),
     profile_file!("migrations/0009_login_rate_limit.surql"),
+    profile_file!("migrations/0010_admin_audit.surql"),
 ];
 
 fn main() -> ExitCode {
@@ -108,7 +110,7 @@ fn scaffold(destination: &Path, name: &str, mira_path: &Path) -> io::Result<()> 
 
     // Reserve the destination in one operation, including when two invocations race.
     fs::create_dir(destination).map_err(|error| path_error(destination, error))?;
-    for directory in ["src", "migrations"] {
+    for directory in ["src", "src/admin", "migrations"] {
         let path = destination.join(directory);
         fs::create_dir(&path).map_err(|error| path_error(&path, error))?;
     }

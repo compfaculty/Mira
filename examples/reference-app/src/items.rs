@@ -30,17 +30,21 @@ struct ItemInput {
 
 impl ItemInput {
     fn validate(self) -> Result<Self, HttpError> {
-        let title = self.title.trim();
-        if title.is_empty() || title.chars().count() > 100 {
-            return Err((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "title must contain 1 to 100 characters",
-            ));
-        }
         Ok(Self {
-            title: title.to_owned(),
+            title: normalize_title(&self.title)?.to_owned(),
         })
     }
+}
+
+pub(super) fn normalize_title(title: &str) -> Result<&str, HttpError> {
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 100 {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "title must contain 1 to 100 characters",
+        ));
+    }
+    Ok(title)
 }
 
 #[derive(SurrealValue)]

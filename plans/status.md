@@ -24,7 +24,7 @@ Last updated: 2026-12-06.
 - M2-05 serves the generated TOTP admin flow through a trusted TLS-terminating reverse proxy. [Verification](#m2-reverse-proxy-authentication)
 - M2-05 serves the generated TOTP admin flow over ACME HTTPS with Secure cookies and an HTTP listener dedicated to challenges and redirects. [Verification](#m2-acme-authentication)
 - M2-06 adds bounded signal-driven shutdown for the reference and generated apps in all four server modes. [Verification](#m2-graceful-shutdown)
-- M3-02b implements the server-rendered admin boundary under approved ADR 0005. The SurrealDB adapter and mounted HTTP flows are tracked in M3-02c. [Verification](#m3-02b-admin-html-boundary)
+- M3-02b implements the server-rendered admin boundary under approved ADR 0005. M3-02c wires the boundary into the TOTP reference and generated apps. [Verification](#m3-02c-mounted-admin-and-surrealdb-audit)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -554,7 +554,7 @@ The lockfile diff command exited 0 after the original lockfile was restored. The
 
 `mira-admin` validates bounded list queries and typed create and update inputs using the registry's field capabilities. The service checks model and action grants and direct record-ID grants before storage. The store contract applies tenant and row predicates during reads and writes. Mutations stage metadata-only audit in the same transaction as model changes. [Admin server contract](../docs/specs/admin.md#server-contract)
 
-Eight new synthetic tests cover scoped list and detail, create/update/delete, field and query tampering, model/action/record denials, stale and missing targets, audit redaction, and rollback on audit or commit failure. Independent review examined the authorization gates, projection and redaction, and transaction failure paths. It found no blocking issues. Rendering is covered by [M3-02b](#m3-02b-admin-html-boundary). M3-02c will verify real adapter scope enforcement, audit durability, and the HTTP matrix.
+Eight new synthetic tests cover scoped list and detail, create/update/delete, field and query tampering, model/action/record denials, stale and missing targets, audit redaction, and rollback on audit or commit failure. Independent review examined the authorization gates, projection and redaction, and transaction failure paths. It found no blocking issues. Rendering is covered by [M3-02b](#m3-02b-admin-html-boundary). M3-02c verified real adapter scope enforcement, audit durability, and the [mounted HTTP matrix](#m3-02c-mounted-admin-and-surrealdb-audit).
 
 ```sh
 cargo fmt --all -- --check
@@ -573,7 +573,7 @@ Each command exited 0. The workspace suite passed 26 tests with one existing ign
 
 ADR 0005 was approved on 2026-12-06. The dependency-free dispatcher adds index, list, detail, create, edit, and delete-confirmation views with a same-origin stylesheet, bounded URL-encoded input, session-bound CSRF verification, contextual escaping, and defensive response headers. Edit forms require the read and update scopes to intersect in one store lookup. Mutation authorization, auditing, and transaction handling remain in `AdminService`. [HTML boundary](../docs/specs/admin.md#html-boundary)
 
-Eleven new dispatcher tests use the synthetic M3-02a principals and store. They cover scoped links and views, 303 redirects, stylesheet delivery, stored and reflected XSS, CSP, session and principal CSRF denials, field tampering, redaction, and accessible markup. Independent review identified response-body exposure in debug output and duplicate controls for repeated capability names. Both were fixed and covered by regression checks. The list can make up to three scope reads per row. M3-02c covers the real store, mounted HTTP and browser tests, and the cost of those scope reads.
+Eleven new dispatcher tests use the synthetic M3-02a principals and store. They cover scoped links and views, 303 redirects, stylesheet delivery, stored and reflected XSS, CSP, session and principal CSRF denials, field tampering, redaction, and accessible markup. Independent review identified response-body exposure in debug output and duplicate controls for repeated capability names. Both were fixed and covered by regression checks. The list can make up to three scope reads per row. M3-02c limits real pages to 20 rows and applies a two-second deadline to GET dispatch.
 
 ```sh
 cargo fmt --all -- --check
@@ -587,6 +587,42 @@ git diff --exit-code -- Cargo.lock
 ```
 
 All eight commands exited 0. The workspace suite passed 37 tests with the existing shutdown fixture ignored. The focused suite passed 32 tests. The doc-test run found zero doctests. `cargo tree -p mira-admin --locked --offline` listed only `mira-admin`. The manifest and lockfile have no changes. Cargo audit, deny, and vet were unavailable locally.
+
+## M3-02c mounted admin and SurrealDB audit
+
+The reference and scaffold TOTP profiles mount the admin behind the existing Host, Origin, and completed administrator session checks. The sole registered model is `mira_item`, with owner-scoped queries and title-only forms. Migration 0010 adds the owner index, append-only audit table, and synchronous audit acknowledgment. The adapter consumes an ID-only receipt in the same transaction, so an audit permission denial or constraint error rolls back the item write. The runtime role has create-only audit permissions.
+
+Independent review found that a request could hold the upload open across session revocation. The adapter now limits body reads to five seconds and revalidates the administrator after buffering. The HTTP test waits for `100 Continue`, revokes membership, and observes 401 with the database unchanged. Review also identified two availability cases fixed in the adapter. Legacy IDs unsupported by the HTML boundary are filtered before pagination, and an unacknowledged item create returns 503.
+
+On ARM64 macOS, the requested offline checks exited 0. The default workspace suite passed 37 tests and the TOTP/ACME suite passed 53, each with one existing ignored shutdown fixture. The doc-test suite found zero doctests. The scaffold smoke test required local loopback access, then passed. Default dependency-tree checks excluded both `mira-admin` and `surrealdb`. The sole lockfile change is the optional internal `mira` → `mira-admin` edge. Cargo audit, deny, and vet were unavailable locally.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-reference-app --features surrealdb --locked --offline -j 2
+cargo test --workspace --features mira-reference-app/totp,mira-reference-app/acme --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo build --locked --offline -p mira-cli -p mira-reference-app --features mira-reference-app/totp -j 2
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+git diff --check
+```
+
+The live tests used the digest-verified SurrealDB 4.0.1 ARM64 binary and Pebble v2.10.3 fixtures in disposable network-disabled Linux containers. Each suite received a fresh database and synthetic credentials from its fixture. The CRUD suite passed on a fresh database, on a database upgraded from 0009, and on a generated TOTP app. It verified idempotent migration reruns, real filtered and sorted pagination, CSRF and ownership denials, form and search escaping, silent audit permission denial, audit constraint failure, and append-only permissions. Eight concurrent updates yielded four commits and four 409 conflicts on the fresh reference database, three commits and five conflicts on the upgraded database, and four commits and four conflicts on the generated app. Each committed write produced one audit entry and conflicting transactions produced none. The Pebble run generated a separate TOTP/ACME app and exercised `admin_http.py` after successful local HTTP-01 issuance.
+
+```sh
+python3 -B /source/examples/reference-app/tests/session_http.py
+python3 -B /source/examples/reference-app/tests/totp_http.py
+python3 -B /source/examples/reference-app/tests/admin_http.py
+python3 -B examples/reference-app/tests/admin_crud_http.py /fixtures/surreal /target/debug/mira-reference-app
+python3 -B examples/reference-app/tests/admin_crud_http.py /fixtures/surreal /target/debug/mira-reference-app --upgrade
+python3 -B /source/examples/reference-app/tests/admin_crud_http.py /fixtures/surreal /target/debug/m3-admin-fixture --database m3-admin-fixture
+python3 -B /source/crates/mira/tests/proxy.py /target/debug/mira-reference-app --auth
+python3 -B crates/mira/tests/acme_pebble_auth.py /fixtures/pebble /fixtures/pebble-challtestsrv /fixtures/surreal
+```
+
+The first TLS proxy replay reached the shared login budget and the test proxy dropped the upstream `Retry-After` header. The fixture now forwards it alongside the HTML security headers and preserves the advertised HEAD content length. The proxy replay passed after this correction. All live commands listed above passed.
 
 ## Canceled multi-engine coding agent pilot
 

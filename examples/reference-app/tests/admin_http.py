@@ -10,9 +10,21 @@ from totp_http import codes, confirm_response, recover, recovery_codes, reset, s
 
 def check_admin(cookie, expected):
     for method in ("GET", "HEAD"):
-        status, headers, _ = request(method, "/admin", cookie=cookie)
+        status, headers, body = request(method, "/admin", cookie=cookie)
         assert status == expected, (method, status)
         assert headers["Cache-Control"] == "no-store"
+        if method == "HEAD":
+            assert body == b""
+        if expected == 200:
+            assert headers["Content-Type"] == "text/html; charset=utf-8"
+            assert headers["Content-Security-Policy"] == (
+                "default-src 'none'; style-src 'self'; form-action 'self'; "
+                "base-uri 'none'; frame-ancestors 'none'"
+            )
+            assert headers["X-Content-Type-Options"] == "nosniff"
+            assert headers["Referrer-Policy"] == "no-referrer"
+            if method == "GET":
+                assert b'href="/admin/items"' in body
 
 
 def enroll(cookie, password):
@@ -78,7 +90,7 @@ def verify(check_completed_session=check_untrusted_backend):
     pending = login("alice", alice_password, pending=True)
     check_admin(pending, 401)
     alice = complete_totp(pending, factor, enrollment_step)
-    check_admin(alice, 204)
+    check_admin(alice, 200)
     check_completed_session(alice)
     check_admin(pending, 401)
 
@@ -87,7 +99,7 @@ def verify(check_completed_session=check_untrusted_backend):
     status, headers, _ = recover(pending, issued[0])
     assert status == 204, status
     alice = session_cookie(headers, 1800)
-    check_admin(alice, 204)
+    check_admin(alice, 200)
 
     bob = login("bob", bob_password)
     factor, enrollment_step, _ = enroll(bob, bob_password)

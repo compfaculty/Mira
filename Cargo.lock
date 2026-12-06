@@ -1648,6 +1648,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "instant-acme",
+ "mira-admin",
  "rustls",
  "serde",
  "serde_json",

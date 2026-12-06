@@ -10,7 +10,7 @@ publish = false
 [features]
 acme = ["mira/acme"]
 surrealdb = ["axum/json", "dep:hex", "dep:rand", "dep:serde", "dep:sha2", "dep:surrealdb", "tokio/sync", "tokio/time"]
-totp = ["surrealdb", "dep:aws-lc-rs", "dep:qrcode", "dep:totp-rs", "dep:zeroize"]
+totp = ["surrealdb", "mira/admin", "dep:aws-lc-rs", "dep:qrcode", "dep:totp-rs", "dep:zeroize"]
 
 [dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }

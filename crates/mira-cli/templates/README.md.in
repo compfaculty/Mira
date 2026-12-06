@@ -33,7 +33,7 @@ Configure the proxy to replace client values for `X-Forwarded-Proto` and `X-Forw
 
 ## Admin with TOTP
 
-The `totp` feature adds account enrollment, sign-in, recovery, and the guarded `/admin` route. Use a dedicated SurrealDB namespace and database, both named `@NAME@`, on `127.0.0.1:8000`. Use distinct names and database-scoped credentials for separate applications.
+The `totp` feature adds account enrollment, sign-in, recovery, and the model-driven admin at `/admin`. Use a dedicated SurrealDB namespace and database, both named `@NAME@`, on `127.0.0.1:8000`. Use distinct names and database-scoped credentials for separate applications.
 
 Create a database migration user with the `OWNER` role. Supply its credentials as `MIRA_REFERENCE_MIGRATION_USER` and `MIRA_REFERENCE_MIGRATION_PASSWORD` for the migration command.
 
@@ -67,6 +67,8 @@ Send JSON with `Content-Type: application/json` and the app's exact origin in th
 1. Send `username` and `password` to `POST /login`. The first administrator can use this password-only cookie to enroll. `GET /admin` returns 401.
 2. Send `password` to `POST /totp/enroll`, then scan the returned QR or enter the setup key. Send the returned `enrollment_id` and six-digit `code` to `POST /totp/enroll/confirm`. Save the single-use recovery codes from the confirmation response. Confirmation revokes the password-only cookie.
 3. Sign in again with the password. The 202 response sets a pending cookie that still receives 401 on `GET /admin`.
-4. Send a newer authenticator `code` to `POST /login/totp`, or one unused recovery `code` to `POST /login/recovery`. The 204 response rotates the cookie. `GET /admin` returns 204 with the completed cookie while enrollment and admin membership remain active.
+4. Send a newer authenticator `code` to `POST /login/totp`, or one unused recovery `code` to `POST /login/recovery`. The 204 response rotates the cookie. `GET /admin` returns 200 with the completed cookie while enrollment and admin membership remain active.
+
+The admin index links to **Items**. Each administrator can list, search, filter, create, edit, and delete items they own. The application assigns ownership from the session and writes an append-only audit entry for each committed mutation. Run `migrate` before starting the TOTP profile. A restart rotates the form-token signing key, so reload any open form before submitting it.
 
 The standalone Cargo lockfile resolves using the registry metadata available to the generated project. Review and commit the resolution before relying on it.

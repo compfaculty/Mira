@@ -81,9 +81,14 @@ def proxy(port, origin, tls=None, listen_port=0, *, source_address=None, check_h
                 body = response.read()
                 self.send_response(response.status)
                 for name, value in response.getheaders():
-                    if name.lower() in ("cache-control", "content-type", "location", "set-cookie"):
+                    if name.lower() in (
+                        "cache-control", "content-type", "location", "set-cookie",
+                        "content-security-policy", "x-content-type-options", "referrer-policy",
+                        "retry-after",
+                    ):
                         self.send_header(name, value)
-            self.send_header("Content-Length", str(len(body)))
+            length = response.getheader("Content-Length") if self.command == "HEAD" else None
+            self.send_header("Content-Length", length if length is not None else str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 

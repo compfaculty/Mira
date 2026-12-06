@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+admin = ["dep:mira-admin"]
 acme = ["dep:futures-util", "dep:http-body-util", "dep:hyper-rustls", "dep:instant-acme", "dep:serde", "dep:serde_json", "dep:x509-parser", "hyper-util/client-legacy"]
 
 [dependencies]
@@ -15,6 +16,7 @@ http-body-util = { version = "=0.1.5", optional = true }
 hyper = { version = "=1.13.0", default-features = false, features = ["http1", "server"] }
 hyper-rustls = { version = "=0.27.10", default-features = false, features = ["http1"], optional = true }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["service", "tokio"] }
+mira-admin = { path = "../mira-admin", optional = true }
 instant-acme = { version = "=0.8.5", default-features = false, features = ["aws-lc-rs"], optional = true }
 rustls = { version = "=0.23.47", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "=1.0.229", features = ["derive"], optional = true }

@@ -6,6 +6,9 @@ use axum::{Router, routing::get};
 
 mod server;
 
+#[cfg(feature = "admin")]
+pub use mira_admin as admin;
+
 pub use server::{Server, VerifiedProxyHttps};
 
 /// Returns a router with a process liveness endpoint at `GET /healthz`.

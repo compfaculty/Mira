@@ -70,7 +70,8 @@ def main(cli):
         assert "totp" in manifest["features"]
         reference = ROOT / "examples/reference-app"
         for relative in (
-            "src/admin.rs", "src/login_limit.rs", "src/sessions.rs", "src/totp.rs", "src/migrations.rs",
+            "src/admin.rs", "src/admin/store.rs", "src/login_limit.rs",
+            "src/sessions.rs", "src/totp.rs", "src/migrations.rs",
         ):
             assert (project / relative).read_bytes() == (reference / relative).read_bytes()
         migrations = sorted((reference / "migrations").glob("*.surql"))
@@ -94,6 +95,15 @@ def main(cli):
             check=True,
             timeout=180,
         )
+        for feature_args in ([], ["--features", "totp"]):
+            tree = subprocess.check_output(
+                ["cargo", "tree", "--locked", "--offline", "-e", "normal", *feature_args],
+                cwd=project,
+                text=True,
+                timeout=30,
+            )
+            for crate in ("mira-admin v", "surrealdb v"):
+                assert (crate in tree) == bool(feature_args), (crate, tree)
         binary = target / "debug" / (name + ".exe" if os.name == "nt" else name)
         with subprocess.Popen([binary], cwd=project) as app:
             try:

@@ -211,18 +211,27 @@ python3 -B examples/reference-app/tests/totp_http.py
 
 ### Verify administrator access
 
-The `totp` profile exposes `GET /admin` as a read-only access check. An operator grants membership through the administrative database client. Bind `$user_id` to the intended user's `mira_user` record ID.
+The `totp` profile mounts a server-rendered admin at `/admin`. An operator grants membership through the administrative database client. Bind `$user_id` to the intended user's `mira_user` record ID.
 
 ```surql
 UPDATE ONLY $user_id SET is_admin = true;
 ```
 
-The account can sign in with its password to enroll an authenticator. Admin access starts after a completed second-factor sign-in using TOTP or a recovery code from the active enrollment. The check returns 204 for an authorized session and 401 for missing, password-only, pending, revoked, or non-admin sessions. Set `is_admin = false` to revoke access on subsequent requests. The reference app provisions no administrator automatically.
+The account can sign in with its password to enroll an authenticator. Admin access starts after a completed second-factor sign-in using TOTP or a recovery code from the active enrollment. GET and HEAD return 200 for an authorized session and 401 for missing, password-only, pending, revoked, or non-admin sessions. Set `is_admin = false` to revoke access on subsequent requests. The reference app provisions no administrator automatically.
+
+Apply migration 0010 before serving the admin. Open **Items** from the index to search, filter, sort, create, edit, or delete your own records. Titles follow the existing item validation. The authenticated owner is assigned on create and is fixed for admin edits. Mutation and metadata-only audit writes commit together.
 
 Run the disposable admin regression against the reference app or a generated app with `totp` enabled. Use fresh synthetic `alice` and `bob` users with `is_admin = true` only for `alice`. Set the fixture passwords as in the session test.
 
 ```sh
 python3 -B examples/reference-app/tests/admin_http.py
+```
+
+The CRUD regression provisions and migrates its own disposable SurrealDB 4.0.1 database. Run it with both loopback ports 3000 and 8000 free.
+
+```sh
+python3 -B examples/reference-app/tests/admin_crud_http.py /path/to/surreal target/debug/mira-reference-app
+python3 -B examples/reference-app/tests/admin_crud_http.py /path/to/surreal target/debug/mira-reference-app --upgrade
 ```
 
 ### Run the TOTP admin flow over HTTPS

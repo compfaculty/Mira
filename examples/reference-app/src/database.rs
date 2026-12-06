@@ -55,7 +55,7 @@ async fn router(policy: crate::sessions::RequestPolicy) -> io::Result<Router> {
     let readiness = readiness_router(db.clone());
     let app = crate::items::router(db.clone());
     #[cfg(feature = "totp")]
-    let app = app.merge(crate::admin::router(db.clone()));
+    let app = app.merge(crate::admin::router(db.clone())?);
     let app = app.merge(crate::sessions::router(
         db,
         policy.cookies,
