@@ -98,12 +98,27 @@ pub trait AdminStore<Scope> {
         query: &ValidatedListQuery<'_>,
     ) -> impl Future<Output = Result<AdminPage<Self::Value>, StoreError>> + Send;
 
+    /// Read a record under the given scope. The UI also uses this projection
+    /// to check whether a record qualifies for an action's scope.
     fn read(
         &self,
         model: &RegisteredModel,
         scope: &Scope,
         id: RecordId<'_>,
     ) -> impl Future<Output = Result<AdminRecord<Self::Value>, StoreError>> + Send;
+
+    /// Read exposed Detail, ReadOnly and Editable fields for a record that
+    /// satisfies both scopes in the same read. Adapters that support edit views
+    /// implement this operation explicitly.
+    fn read_for_edit(
+        &self,
+        _model: &RegisteredModel,
+        _read_scope: &Scope,
+        _update_scope: &Scope,
+        _id: RecordId<'_>,
+    ) -> impl Future<Output = Result<AdminRecord<Self::Value>, StoreError>> + Send {
+        std::future::ready(Err(StoreError::Unavailable))
+    }
 
     fn begin(&self) -> impl Future<Output = Result<Self::Transaction<'_>, StoreError>> + Send;
 }
@@ -266,9 +281,7 @@ impl<'a, P: AdminAuthorizer, S: AdminStore<P::Scope>> AdminService<'a, P, S> {
             .read(model, &scope, id)
             .await
             .map_err(AdminError::Store)?;
-        if record.id != id.as_str() {
-            return Err(AdminError::Store(StoreError::Unavailable));
-        }
+        check_returned_id(&record, id)?;
         project(model, FieldCapability::Detail, &mut record);
         Ok(record)
     }
@@ -279,7 +292,7 @@ impl<'a, P: AdminAuthorizer, S: AdminStore<P::Scope>> AdminService<'a, P, S> {
         slug: &str,
         input: MutationInput<'_>,
     ) -> Result<String, AdminError> {
-        self.mutate(context, slug, MutationRequest::Create(input))
+        self.mutate(context, slug, MutationRequest::Create(input), false)
             .await
     }
 
@@ -290,7 +303,7 @@ impl<'a, P: AdminAuthorizer, S: AdminStore<P::Scope>> AdminService<'a, P, S> {
         id: &str,
         input: MutationInput<'_>,
     ) -> Result<String, AdminError> {
-        self.mutate(context, slug, MutationRequest::Update(id, input))
+        self.mutate(context, slug, MutationRequest::Update(id, input), false)
             .await
     }
 
@@ -300,16 +313,76 @@ impl<'a, P: AdminAuthorizer, S: AdminStore<P::Scope>> AdminService<'a, P, S> {
         slug: &str,
         id: &str,
     ) -> Result<(), AdminError> {
-        self.mutate(context, slug, MutationRequest::Delete(id))
+        self.mutate(context, slug, MutationRequest::Delete(id), false)
             .await?;
         Ok(())
     }
 
-    async fn mutate(
+    pub(crate) fn model(
+        &self,
+        context: &AdminContext<'_>,
+        slug: &str,
+        action: AdminAction,
+    ) -> Result<&RegisteredModel, AdminError> {
+        let principal = principal(context)?;
+        let model = self.registry.model(slug).map_err(AdminError::Lookup)?;
+        self.authorize(principal, model, action)?;
+        Ok(model)
+    }
+
+    pub(crate) async fn check_record(
+        &self,
+        context: &AdminContext<'_>,
+        model: &RegisteredModel,
+        action: AdminAction,
+        raw_id: &str,
+    ) -> Result<(), AdminError> {
+        let principal = principal(context)?;
+        let scope = self.authorize(principal, model, action)?;
+        let id = self.authorize_record(principal, model, action, raw_id)?;
+        let record = self
+            .store
+            .read(model, &scope, id)
+            .await
+            .map_err(AdminError::Store)?;
+        check_returned_id(&record, id)
+    }
+
+    pub(crate) async fn read_edit(
+        &self,
+        context: &AdminContext<'_>,
+        model: &RegisteredModel,
+        raw_id: &str,
+    ) -> Result<AdminRecord<S::Value>, AdminError> {
+        let principal = principal(context)?;
+        let update_scope = self.authorize(principal, model, AdminAction::Update)?;
+        self.authorize_record(principal, model, AdminAction::Update, raw_id)?;
+        let read_scope = self.authorize(principal, model, AdminAction::Read)?;
+        let id = self.authorize_record(principal, model, AdminAction::Read, raw_id)?;
+        let mut record = self
+            .store
+            .read_for_edit(model, &read_scope, &update_scope, id)
+            .await
+            .map_err(AdminError::Store)?;
+        check_returned_id(&record, id)?;
+        record.fields.retain(|name, _| {
+            [
+                FieldCapability::Detail,
+                FieldCapability::ReadOnly,
+                FieldCapability::Editable,
+            ]
+            .into_iter()
+            .any(|capability| model.resolve_field(capability, name).is_ok())
+        });
+        Ok(record)
+    }
+
+    pub(crate) async fn mutate(
         &self,
         context: &AdminContext<'_>,
         slug: &str,
         request: MutationRequest<'_>,
+        browser_form: bool,
     ) -> Result<String, AdminError> {
         let principal = principal(context)?;
         let model = self.registry.model(slug).map_err(AdminError::Lookup)?;
@@ -320,14 +393,14 @@ impl<'a, P: AdminAuthorizer, S: AdminStore<P::Scope>> AdminService<'a, P, S> {
         let (id, mutation) = match request {
             MutationRequest::Create(input) => {
                 changes = input
-                    .validate(model, MutationKind::Create)
+                    .validate_pairs(model, MutationKind::Create, browser_form)
                     .map_err(AdminError::Mutation)?;
                 (None, StoreMutation::Create(&changes))
             }
             MutationRequest::Update(id, input) => {
                 let id = self.authorize_record(principal, model, action, id)?;
                 changes = input
-                    .validate(model, MutationKind::Update)
+                    .validate_pairs(model, MutationKind::Update, browser_form)
                     .map_err(AdminError::Mutation)?;
                 (Some(id), StoreMutation::Update(id, &changes))
             }
@@ -407,7 +480,7 @@ impl<'a, P: AdminAuthorizer, S: AdminStore<P::Scope>> AdminService<'a, P, S> {
     }
 }
 
-enum MutationRequest<'a> {
+pub(crate) enum MutationRequest<'a> {
     Create(MutationInput<'a>),
     Update(&'a str, MutationInput<'a>),
     Delete(&'a str),
@@ -431,4 +504,12 @@ fn project<V>(model: &RegisteredModel, capability: FieldCapability, record: &mut
     record
         .fields
         .retain(|name, _| model.resolve_field(capability, name).is_ok());
+}
+
+fn check_returned_id<V>(record: &AdminRecord<V>, id: RecordId<'_>) -> Result<(), AdminError> {
+    if record.id == id.as_str() {
+        Ok(())
+    } else {
+        Err(AdminError::Store(StoreError::Unavailable))
+    }
 }

@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
+body { max-width: 72rem; margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
+main, form { margin-block: 1rem; }
+fieldset { margin-block: 1rem; padding: 1rem; min-inline-size: 0; }
+label { display: block; font-weight: 600; }
+input, select, button { font: inherit; max-width: 100%; }
+:focus-visible { outline: .2rem solid currentColor; outline-offset: .2rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: start; padding: .4rem; border-bottom: 1px solid; }
+dt { font-weight: 600; }
+.actions a { display: inline-block; margin-inline-end: .75rem; }
+.errors { border: .15rem solid; padding: .75rem; }

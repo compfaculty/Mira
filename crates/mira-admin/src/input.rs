@@ -78,7 +78,7 @@ pub enum FieldValue<'a> {
     },
 }
 
-fn validate_value(kind: FieldKind, value: &str) -> Result<FieldValue<'_>, ValueError> {
+pub(crate) fn validate_value(kind: FieldKind, value: &str) -> Result<FieldValue<'_>, ValueError> {
     match kind {
         FieldKind::String { length } => {
             let max = length
@@ -185,7 +185,7 @@ fn decimal(bytes: &[u8]) -> Option<u16> {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ListQuery<'a> {
     pub page: Option<PageInput<'a>>,
     pub page_size: Option<&'a str>,
@@ -194,11 +194,13 @@ pub struct ListQuery<'a> {
     pub sort: Option<(&'a str, &'a str)>,
 }
 
+#[derive(Clone, Copy)]
 pub enum PageInput<'a> {
     Number(&'a str),
     Cursor(&'a str),
 }
 
+#[derive(Clone, Copy)]
 pub struct SearchInput<'a> {
     /// Omit the field to search all fields declared with the Search capability.
     pub field: Option<&'a str>,
@@ -457,10 +459,15 @@ impl<'a> MutationInput<'a> {
         model: &RegisteredModel,
         kind: MutationKind,
     ) -> Result<ValidatedChanges<'a>, MutationError> {
-        if kind == MutationKind::Update && self.0.is_empty() {
-            return Err(MutationError::EmptyUpdate);
-        }
+        self.validate_pairs(model, kind, false)
+    }
 
+    pub(crate) fn validate_pairs(
+        self,
+        model: &RegisteredModel,
+        kind: MutationKind,
+        browser_form: bool,
+    ) -> Result<ValidatedChanges<'a>, MutationError> {
         let capability = FieldCapability::Editable;
         let mut seen = BTreeSet::new();
         let mut fields = BTreeMap::new();
@@ -477,6 +484,10 @@ impl<'a> MutationInput<'a> {
                 Ok(value) => {
                     fields.insert(field.name, value);
                 }
+                // Browser controls submit blank values. Treat a blank optional
+                // control as absent when the field type has no blank value.
+                Err(_)
+                    if browser_form && raw.is_empty() && field.presence == Presence::Optional => {}
                 Err(error) => {
                     issues.insert(field.name, FieldIssue::Invalid(error));
                 }
@@ -491,6 +502,9 @@ impl<'a> MutationInput<'a> {
         }
         if !issues.is_empty() {
             return Err(MutationError::Fields(issues));
+        }
+        if kind == MutationKind::Update && fields.is_empty() {
+            return Err(MutationError::EmptyUpdate);
         }
         Ok(ValidatedChanges { fields })
     }

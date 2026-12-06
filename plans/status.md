@@ -24,6 +24,7 @@ Last updated: 2026-12-06.
 - M2-05 serves the generated TOTP admin flow through a trusted TLS-terminating reverse proxy. [Verification](#m2-reverse-proxy-authentication)
 - M2-05 serves the generated TOTP admin flow over ACME HTTPS with Secure cookies and an HTTP listener dedicated to challenges and redirects. [Verification](#m2-acme-authentication)
 - M2-06 adds bounded signal-driven shutdown for the reference and generated apps in all four server modes. [Verification](#m2-graceful-shutdown)
+- M3-02b implements the server-rendered admin boundary under approved ADR 0005. The SurrealDB adapter and mounted HTTP flows are tracked in M3-02c. [Verification](#m3-02b-admin-html-boundary)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 - M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
@@ -553,7 +554,7 @@ The lockfile diff command exited 0 after the original lockfile was restored. The
 
 `mira-admin` validates bounded list queries and typed create and update inputs using the registry's field capabilities. The service checks model and action grants and direct record-ID grants before storage. The store contract applies tenant and row predicates during reads and writes. Mutations stage metadata-only audit in the same transaction as model changes. [Admin server contract](../docs/specs/admin.md#server-contract)
 
-Eight new synthetic tests cover scoped list and detail, create/update/delete, field and query tampering, model/action/record denials, stale and missing targets, audit redaction, and rollback on audit or commit failure. Independent review examined the authorization gates, projection and redaction, and transaction failure paths. It found no blocking issues. M3-02b rendering awaits ADR 0005 approval. M3-02c will verify real adapter scope enforcement, audit durability, and the HTTP matrix.
+Eight new synthetic tests cover scoped list and detail, create/update/delete, field and query tampering, model/action/record denials, stale and missing targets, audit redaction, and rollback on audit or commit failure. Independent review examined the authorization gates, projection and redaction, and transaction failure paths. It found no blocking issues. Rendering is covered by [M3-02b](#m3-02b-admin-html-boundary). M3-02c will verify real adapter scope enforcement, audit durability, and the HTTP matrix.
 
 ```sh
 cargo fmt --all -- --check
@@ -567,6 +568,25 @@ git diff --exit-code -- Cargo.lock
 ```
 
 Each command exited 0. The workspace suite passed 26 tests with one existing ignored shutdown fixture. The focused suite passed 21 tests. The doc-test run found zero doctests. `cargo tree -p mira-admin --locked --offline` exited 0 and listed only `mira-admin`. Cargo audit, deny, and vet were unavailable locally. The dependency manifests and lockfile have no changes.
+
+## M3-02b admin HTML boundary
+
+ADR 0005 was approved on 2026-12-06. The dependency-free dispatcher adds index, list, detail, create, edit, and delete-confirmation views with a same-origin stylesheet, bounded URL-encoded input, session-bound CSRF verification, contextual escaping, and defensive response headers. Edit forms require the read and update scopes to intersect in one store lookup. Mutation authorization, auditing, and transaction handling remain in `AdminService`. [HTML boundary](../docs/specs/admin.md#html-boundary)
+
+Eleven new dispatcher tests use the synthetic M3-02a principals and store. They cover scoped links and views, 303 redirects, stylesheet delivery, stored and reflected XSS, CSP, session and principal CSRF denials, field tampering, redaction, and accessible markup. Independent review identified response-body exposure in debug output and duplicate controls for repeated capability names. Both were fixed and covered by regression checks. The list can make up to three scope reads per row. M3-02c covers the real store, mounted HTTP and browser tests, and the cost of those scope reads.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-admin --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+git diff --check
+git diff --exit-code -- Cargo.lock
+```
+
+All eight commands exited 0. The workspace suite passed 37 tests with the existing shutdown fixture ignored. The focused suite passed 32 tests. The doc-test run found zero doctests. `cargo tree -p mira-admin --locked --offline` listed only `mira-admin`. The manifest and lockfile have no changes. Cargo audit, deny, and vet were unavailable locally.
 
 ## Canceled multi-engine coding agent pilot
 

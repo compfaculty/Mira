@@ -273,7 +273,7 @@ impl FieldDescriptor {
     }
 }
 
-fn valid_identifier(value: &str, separator: u8) -> bool {
+pub(crate) fn valid_identifier(value: &str, separator: u8) -> bool {
     (1..=64).contains(&value.len())
         && value.as_bytes().split_first().is_some_and(|(first, rest)| {
             first.is_ascii_lowercase()

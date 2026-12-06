@@ -7,14 +7,16 @@
 #![forbid(unsafe_code)]
 
 mod descriptor;
+mod html;
 mod input;
 mod service;
 
 pub use descriptor::*;
+pub use html::*;
 pub use input::*;
 pub use service::*;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Contains only explicitly registered, validated models.
@@ -91,12 +93,17 @@ impl RegisteredModel {
     pub fn fields(
         &self,
         capability: FieldCapability,
-    ) -> impl Iterator<Item = &'static FieldDescriptor> {
+    ) -> impl Iterator<Item = &'static FieldDescriptor> + Clone {
+        let mut seen = BTreeSet::new();
         self.descriptor
             .capabilities
             .names(capability)
             .iter()
-            .filter_map(|name| self.exposed_field(name))
+            .filter_map(move |&name| {
+                seen.insert(name)
+                    .then(|| self.exposed_field(name))
+                    .flatten()
+            })
     }
 
     fn exposed_field(&self, name: &str) -> Option<&'static FieldDescriptor> {

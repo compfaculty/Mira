@@ -1,3 +1,5 @@
+mod html;
+
 use mira_admin::*;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -96,6 +98,7 @@ const MODEL: ModelDescriptor = ModelDescriptor {
             "active",
             "scheduled_at",
             "owner",
+            "active",
         ],
         read_only: &["created_at", "password_hash", "internal_note"],
     },
@@ -222,6 +225,8 @@ struct Store {
     fail_audit: AtomicBool,
     fail_commit: AtomicBool,
     stale: AtomicBool,
+    reject: AtomicBool,
+    next_cursor: Mutex<Option<String>>,
 }
 
 impl Store {
@@ -263,14 +268,45 @@ impl AdminStore<&'static str> for Store {
         query: &ValidatedListQuery<'_>,
     ) -> Result<AdminPage<String>, StoreError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let Page::Number { offset } = query.page() else {
-            return Err(StoreError::Rejected);
+        let offset = match query.page() {
+            Page::Number { offset } => offset,
+            Page::Cursor("next-fixture") => query.page_size().into(),
+            Page::Cursor(_) => return Err(StoreError::Rejected),
         };
         let state = self.state.lock().unwrap();
         let records = state
             .rows
             .iter()
             .filter(|(id, row)| row.scope == *scope && id.as_str() != "restricted")
+            .filter(|(_, row)| {
+                query.search().is_none_or(|search| {
+                    search.fields.iter().any(|field| {
+                        row.fields
+                            .get(field)
+                            .is_some_and(|value| value.contains(search.text))
+                    })
+                })
+            })
+            .filter(|(_, row)| {
+                query.filter().is_none_or(|(field, value)| {
+                    row.fields
+                        .get(field)
+                        .is_some_and(|stored| stored.as_str() == value.admin_value(&NAME))
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut records = records;
+        if let Some((field, direction)) = query.sort() {
+            records.sort_by(|(_, left), (_, right)| {
+                let order = left.fields.get(field).cmp(&right.fields.get(field));
+                match direction {
+                    SortDirection::Ascending => order,
+                    SortDirection::Descending => order.reverse(),
+                }
+            });
+        }
+        let records = records
+            .into_iter()
             .skip(offset as usize)
             .take(query.page_size() as usize)
             .map(|(id, row)| AdminRecord {
@@ -280,7 +316,7 @@ impl AdminStore<&'static str> for Store {
             .collect();
         Ok(AdminPage {
             records,
-            next_cursor: None,
+            next_cursor: self.next_cursor.lock().unwrap().clone(),
         })
     }
 
@@ -301,6 +337,20 @@ impl AdminStore<&'static str> for Store {
             id: id.as_str().into(),
             fields: row.fields.clone(),
         })
+    }
+
+    async fn read_for_edit(
+        &self,
+        model: &RegisteredModel,
+        read_scope: &&'static str,
+        update_scope: &&'static str,
+        id: RecordId<'_>,
+    ) -> Result<AdminRecord<String>, StoreError> {
+        if read_scope != update_scope {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            return Err(StoreError::NotFound);
+        }
+        self.read(model, read_scope, id).await
     }
 
     async fn begin(&self) -> Result<Transaction<'_>, StoreError> {
@@ -376,6 +426,9 @@ impl MutationTransaction<&'static str> for Transaction<'_> {
             .get_mut(id)
             .filter(|row| row.scope == *scope)
             .ok_or(StoreError::NotFound)?;
+        if self.store.reject.load(Ordering::Relaxed) {
+            return Err(StoreError::Rejected);
+        }
         if self.store.stale.load(Ordering::Relaxed) {
             return Err(StoreError::Stale);
         }

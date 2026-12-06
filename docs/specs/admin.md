@@ -21,7 +21,7 @@ A relation target can be looked up only through its own registered slug.
 - Model/action/record-level authorization using the normal application policy. Require CSRF protection for session-authenticated mutations. No default admin user or credentials.
 - Write through ordinary model validation, hooks and transaction services. Do not bypass application invariants with raw SQL. Respect tenant predicates if the application defines them.
 - Audit mutation metadata with principal, resource, action, time, outcome and correlation ID. Redact sensitive values; configurable retention. Fail safely if a required audit write cannot be committed.
-- Secure escaping, content security policy, bounded query cost, explicit upload limits and no untrusted template evaluation. The [proposed UI strategy](../adr/0005-admin-ui-strategy.md) recommends starting with server-rendered HTML and is pending owner approval.
+- Secure escaping, content security policy, bounded query cost, explicit upload limits and no untrusted template evaluation. The [accepted UI strategy](../adr/0005-admin-ui-strategy.md) uses server-rendered HTML and a same-origin stylesheet.
 
 ## Server contract
 
@@ -33,7 +33,18 @@ The transport supplies current authenticated identity and a server-owned correla
 - Create requires every required editable field. Update requires at least one editable field. Values use inclusive descriptor bounds. String fields without a maximum use 4,096 Unicode scalar values or their declared minimum if higher. Strings reject control characters. Timestamps use UTC Gregorian `YYYY-MM-DDTHH:MM:SS[.fraction]Z` with 1 to 9 digits when a fraction is present. Seconds range from 00 to 59 and years from 0001 to 9999. Record and relation IDs are 1 to 128 ASCII letters, digits, underscores, or hyphens with an alphanumeric first character.
 - Audit entries store metadata and accepted editable field names. Audit staging failure aborts the mutation transaction. The store commits the model change and audit entry atomically. Scoped not-found, stale, and application-rejected attempts can commit an audit entry with an empty field list. Operations rejected during authorization or validation return before calling the store.
 
-M3-02b covers rendering after ADR 0005 approval. M3-02c covers the SurrealDB adapter and HTTP verification.
+## HTML boundary
+
+M3-02b adds [`AdminHtml`](../../crates/mira-admin/src/html/mod.rs) with a fixed mount such as `/admin`. The application enforces its administrator session and second-factor requirements before dispatch, supplies the trusted `AdminContext` and current session's `CsrfProtector`, and maps `AdminResponse` directly to status, content type, headers, optional Location, and body. It preserves the original URI path, including percent escapes. A record with literal ID `new` has detail path `<mount>/<slug>/%6Eew` because the unescaped path opens the create form.
+
+- The transport limits forms to 64 KiB while buffering the request. The dispatcher checks the same byte cap and a maximum of 256 form pairs. Queries support at most eight pairs and 64 KiB. The parser requires UTF-8 URL-encoded pairs and rejects malformed escapes. Duplicate query keys are rejected. The form parser preserves field duplicates through mutation validation.
+- Each POST requires exactly one nonempty verified `_csrf` field. The session adapter supplies an unpredictable token and uses constant-time comparison or an authenticated token verifier bound to the session and principal. The dispatcher checks the token before using the registry, policy, or store.
+- The renderer escapes text and quoted attributes and percent-encodes list URL parameters. HTML responses have a deny-by-default CSP, `no-store`, `nosniff`, and `no-referrer`. Styles are served at `<mount>/assets/admin.css`.
+- List links retain validated search, filter, and sort options. Pagination accepts a decimal page or `page=cursor%3A<token>`. A full offset page without a cursor offers the next offset up to the server limit. A cursor page provides forward navigation if the adapter supplies the next cursor and a link to restart from the first page.
+- Record links check the policy's action and record-ID grants and probe each relevant scope through `AdminStore::read`. A list can make up to three scoped reads per row. M3-02c needs to account for that query cost when wiring the real store. The edit projection uses `AdminStore::read_for_edit`, which applies both read and update scopes in the same operation and returns the union of exposed Detail, ReadOnly, and Editable fields. Store adapters opt in to the edit projection by implementing this method. `AdminValue` converts only projected values to plain text and canonical form values.
+- Blank optional controls submit an empty string when the descriptor accepts it. Otherwise they are omitted after the field name and uniqueness checks, leaving existing values in place on update. Field validation returns 422 with a linked error summary and preserves individually valid, non-duplicate editable values. Successful writes return 303 to the list.
+
+M3-02c covers the SurrealDB adapter, session integration, and mounted HTTP verification.
 
 ## P1 functionality
 
