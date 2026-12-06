@@ -1669,6 +1669,13 @@ name = "mira-cli"
 version = "0.1.0"
 
 [[package]]
+name = "mira-execution"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "mira-reference-app"
 version = "0.1.0"
 dependencies = [

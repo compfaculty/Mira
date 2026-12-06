@@ -4,34 +4,55 @@
 
 HTTP handlers are short-lived request operations. Jobs are deterministic background tasks. Workflows coordinate persisted steps, waits and external events. Agents make bounded, nondeterministic model-driven decisions and use explicitly registered tools. Ordinary CRUD, calculations, access checks and transactions remain deterministic code.
 
-## State model
+## M4-01a job contract
+
+`mira-execution` provides the state machine, a storage interface, and a Tokio worker. Applications explicitly register a `JobDefinition` and its typed `Job` handler. A job name is 1–64 bytes and starts with a lowercase ASCII letter. Subsequent characters can be lowercase ASCII letters, digits, dots, hyphens or underscores. Each version is a positive integer. Duplicate name/version pairs are rejected. Enqueue requires a registered definition, and a worker only asks the store to claim versions it supports. The registered decoder validates the bounded payload before the handler runs. Malformed input fails permanently. The per-definition payload limit is at most 1 MiB. The handler returns success, a retryable error, or a permanent error. Applications can stage results in the outbox or persist them in domain storage. Job completion records the outcome status.
+
+The store persists the version and policy snapshot from enqueue. Publish a new job version when changing the meaning of accepted input or effects. Preserve old handlers while their versions still have runnable jobs.
+
+### State transitions and attempt ownership
 
 ```mermaid
 stateDiagram-v2
     [*] --> Queued
-    Queued --> Running
-    Running --> WaitingEvent
-    Running --> WaitingApproval
-    Running --> RetryScheduled
-    WaitingEvent --> Queued
-    WaitingApproval --> Queued
-    RetryScheduled --> Queued
-    Running --> Succeeded
-    Running --> Failed
-    Running --> CancelRequested
-    CancelRequested --> Cancelled
-    Queued --> Cancelled
-    WaitingEvent --> Cancelled
-    WaitingApproval --> Cancelled
+    Queued --> Running: claim
+    RetryScheduled --> Running: claim when due
+    Running --> RetryScheduled: retry or expiry with budget
+    Running --> Failed: permanent failure or exhausted budget
+    Running --> Succeeded: complete
+    Queued --> Cancelled: request cancel
+    RetryScheduled --> Cancelled: request cancel
+    Running --> CancelRequested: request cancel
+    CancelRequested --> Cancelled: cancel or expiry
+    Failed --> Queued: authorized redrive and audit
 ```
 
-Illustrative states. The final contract must define legal transitions, terminal-state immutability, optimistic concurrency or transactional locking, lease recovery, stale-worker fencing and cancellation behavior. Cancellation may not undo a completed external effect.
+- The store claims at most one eligible record atomically. It changes the state to `Running`, increments the lifetime attempt (first claim is 1), and sets the lease expiry and hard execution deadline. The job ID stays unique within its store for its lifetime, and the attempt never wraps or resets. Each adapter must acquire ownership and verify guarded updates with transactional locking or conditional writes. Resolve write conflicts with bounded retries and recheck predicates at commit.
+- The store evaluates expiry against its own time. Its clock rules must prevent a backward jump from making an expired fence live again. The lease is expired at the lease expiry or hard deadline, whichever comes first. Every heartbeat, completion, retry, failure, cancellation settlement, and effect insert verifies the job ID, lifetime attempt, active state, and unexpired lease. An invalid fence returns `StaleAttempt` and changes nothing. Use each fence within its originating store and keep worker/store operations behind the application's authorization boundary.
+- A heartbeat renews a `Running` lease through at most the hard deadline. An eligible `CancelRequested` heartbeat reports the request and the time remaining on the existing lease. A live matching attempt in `CancelRequested` receives `CancelRequested` from completion, retry, failure, and effect insertion. The worker can settle it with `cancel`. If success commits first, the subsequent cancellation request is rejected. If a running cancellation request commits first, it wins over subsequent worker settlement. Terminal states reject cancellation requests.
+- Expiry recovery moves `Running` into `RetryScheduled` with the configured backoff if budget remains, or into `Failed` with a lease-expired reason if the budget is exhausted. An expired `CancelRequested` becomes `Cancelled` regardless of budget. Recovery and retry scheduling leave the lifetime attempt unchanged until the next claim.
+- Each retry budget includes the initial claim. The delay doubles by attempt within that budget, adds deterministic bounded jitter keyed by the configured seed, job ID and lifetime attempt, and stays within the configured cap. Retry delays and execution deadlines are capped at seven days. Heartbeat intervals must be positive and shorter than the lease, and the lease must fit within the execution deadline.
+- `Succeeded` and `Cancelled` are immutable. `Failed` is a dead letter. Redrive accepts an authorization produced by the configured `RedrivePolicy` for a trusted actor, reason, and failed job snapshot. The adapter compares the snapshot to the current failed attempt and atomically appends the audit event with the requeue. The new budget permits the configured number of additional claims and restarts the backoff progression. The lifetime attempt and deduplication records continue across redrives. A stale authorization or an overflowing attempt budget is rejected.
 
-## Durable jobs and workflows
+### Delivery and effects
 
-Store a versioned definition, typed input/result schema, run ID, current state, attempt count, lease/heartbeat, deadlines, event cursor and audit correlation. Use an atomic claim strategy and bounded concurrency. Define at-least-once delivery, retry backoff/jitter, maximum attempts, timeout, dead-letter inspection and redrive authorization. Use idempotency keys and transactional outbox/inbox when coordinating database state with external events. Do not promise exactly-once effects on arbitrary external systems. Use compensation or reconciliation for non-transactional effects.
+Delivery is **at least once** under recovery. A worker may lose its lease or the acknowledgement of a write after application code has already run. Reconcile ambiguous results against persisted state. Cancellation preserves committed outbox entries and cannot undo an external effect.
 
-Workflow waits release active worker resources. Persist waiting state before acknowledgement. A deterministic workflow cannot simply replay arbitrary nondeterministic code; persist outcomes or use explicit versioned state transitions. Specify migration semantics before changing a workflow definition used by live runs. The first release may support a small persisted sequence rather than a general DAG engine.
+An optional enqueue idempotency key scopes a request to its versioned job key within the store. The same key and identical payload bytes return the existing job ID, including after terminal settlement. Reusing the key for different bytes returns an idempotency conflict. Callers sharing a store must include their authorized tenant scope in enqueue keys. The adapter must retain uniqueness for the lifecycle in which duplicated requests can be accepted.
+
+For durable effects, use a deterministic `EffectIdempotencyKey` for each logical effect within a job. `JobStore::stage_effect` checks the live `Running` fence and inserts the outbox entry atomically, with uniqueness on job ID and effect key. Both effect keys and enqueue keys are 1–128 printable ASCII bytes without spaces. Outbox payloads are bounded to 1 MiB. Identical effect bytes deduplicate across attempts and redrives, while a different payload for the same key returns a conflict. Retain deduplication records after delivery. A publisher must preserve the full store namespace, job ID, and effect key in the destination idempotency key and reuse it when retrying ambiguous delivery. Use downstream idempotency, a transactional inbox, or reconciliation to address duplicate publication and nontransactional effects.
+
+### Worker boundary
+
+`run_one` claims at most one job, and `run_batch` performs a bounded polling round. Both recover expired leases before claiming and share the worker instance's concurrent claim-and-handler slots. The application controls the polling delay and shutdown. The worker checks the lease before dispatch, renews it while the handler runs, and signals cancellation through `JobContext`. The worker stops supervising the attempt when its confirmed lease window or a store call expires. Tokio drops cooperative handler futures when their attempts stop. Keep work in the handler future and bound blocking operations inside application code. Cancellation cannot preempt blocking or detached work.
+
+Handler panics that unwind become explicit failures while the fence is live. A store error or timeout returns an error to the polling caller. A write with a lost acknowledgement can already have committed, and an unsettled claim is eligible for lease recovery. A later round uses stored state to decide what to do. The worker checks all settlement through the store.
+
+The in-memory conformance adapter is test-only. M4-01b must verify these guards, store-side time, outbox durability and restart on the actual persistence backend.
+
+## Durable workflows
+
+Workflow waits release active worker resources. Persist waiting state, event cursor and audit correlation before acknowledgement. A deterministic workflow cannot simply replay arbitrary nondeterministic code. Persist outcomes or use explicit versioned state transitions. Specify migration semantics before changing a workflow definition used by live runs. The first release may support a small persisted sequence rather than a general DAG engine.
 
 ## Agent runtime
 

@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/mira", "crates/mira-admin", "crates/mira-cli", "examples/reference-app"]
+members = [
+    "crates/mira",
+    "crates/mira-admin",
+    "crates/mira-cli",
+    "crates/mira-execution",
+    "examples/reference-app",
+]
 resolver = "3"
 
 [workspace.package]

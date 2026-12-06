@@ -634,6 +634,24 @@ Selected the [README quickstart](../README.md#quickstart) for a one-line clarifi
 
 The retry was canceled before Junie produced a diff. `cargo test -p mira --locked --offline` passed both HTTP tests during the initial attempt, including the status and body assertion.
 
+## M4-01a job contract and worker
+
+`mira-execution` registers versioned typed jobs and defines atomic claims, lifetime attempt fencing, retry budgets, cancellation, authorized dead-letter redrive, and outbox deduplication. The bounded Tokio worker renews leases and surfaces handler and storage failures. The test store exercises competing claims and outbox writes using an authoritative simulated clock and transactional in-memory state. [Execution specification](../docs/specs/execution.md#m4-01a-job-contract)
+
+On ARM64 macOS with pinned Rust 1.100.0, each command below exited 0. The workspace tests passed 53 tests with one existing shutdown fixture ignored. The focused suite passed 16 tests, including recovery after a dropped worker, stale-attempt rejection, timeout and lost acknowledgements, cancellation races, and attempt deadline enforcement. The doc-test run found zero doctests.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy --workspace --all-targets --locked --offline --features mira-reference-app/totp,mira-reference-app/acme -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test -p mira-execution --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+git diff --check
+```
+
+Independent source review checked lease and cancellation guards, outbox staging, and redrive authorization. The implementation exposes the full enqueue-time policy to adapters, checks the confirmed lease window at handler entry, and documents the store's separate fence and cancellation errors. `cargo tree -p mira-execution --locked --offline -e normal,build` exited 0 and resolved the existing Tokio 1.54.1 pin and its already locked support crates. The lockfile adds only the local crate entry. Cargo audit, deny, and vet were unavailable locally. Recovery evidence is in-memory. M4-01b still needs verification against the persistence backend.
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |

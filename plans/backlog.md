@@ -25,7 +25,7 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M2-06 | M2 | [Graceful shutdown across server modes](../docs/specs/web-foundations.md#https) | Signal-driven request draining and deadline enforcement verified for loopback, supplied-certificate HTTPS, reverse proxy, and ACME. [Verification](status.md#m2-graceful-shutdown) |
 | M3-01 | M3 | Admin metadata registration — implemented | Explicit model descriptors validated. `Cargo.lock` includes the local `mira-admin` package. [Evidence](status.md#m3-01-admin-metadata-registration) |
 | M3-02 | M3 | Admin list/forms/mutations — implemented | The TOTP reference and generated apps serve owner-scoped item CRUD with session-bound CSRF, accessible server-rendered forms, and atomic SurrealDB audit. [Evidence](status.md#m3-02c-mounted-admin-and-surrealdb-audit) |
-| M4-01 | M4 | Durable job contract | Retry, lease, idempotency and restart tests |
+| M4-01 | M4 | Durable job contract — partial | M4-01a implements the job contract and verifies fencing, retries, cancellation, idempotency, and simulated restart against the in-memory store. M4-01b still needs the persistence adapter and database restart verification. [Evidence](status.md#m4-01a-job-contract-and-worker) |
 | M4-02 | M4 | Minimal workflow | Persisted steps and event wait recovery |
 | M5-01 | M5 | Infinity local spike | Pinned runtime + fake provider; recovery evidence |
 | M5-02 | M5 | Mira adapter and policy | Typed tools, approvals, budgets, cancellation |
