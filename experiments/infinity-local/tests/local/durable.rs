@@ -1,0 +1,411 @@
+//! One root thread, one input and one asynchronous tool call. No production provider.
+use super::server::{Server, TIMEOUT};
+use super::*;
+use infinity_agent_core::system::{NoRapHttp, local::LaunchingSystem};
+use mira_execution::{
+    Deduplication, EnqueueKey, JobError, JobKey, JobName,
+    surreal::agent::{AGENT_SCHEMA_V1, ActionState, AgentRun, AgentTurn, SurrealTurnStore},
+};
+use std::path::Path;
+use surrealdb::types::{Array, RecordId};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError, mpsc};
+
+const INPUT: &str = "input-1";
+const TEXT: &str = "double 21";
+const TENANT: &str = "fixture";
+const PRINCIPAL: &str = "operator";
+
+// Persist conversation data only. Never deserialize authority from model history.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    version: u8,
+    tenant: String,
+    principal: String,
+    info: ThreadInfo,
+    messages: Vec<(InfinityMessage, String)>,
+    state: ThreadState,
+}
+
+fn tool_key() -> JobKey {
+    JobKey::new(JobName::new(ACTION).unwrap(), 1).unwrap()
+}
+
+fn validate(run: &AgentRun, turn: &AgentTurn) -> Result<Snapshot, JobError> {
+    let invalid = JobError::InvalidState;
+    if turn.history.len() > 65536 {
+        return Err(JobError::PayloadTooLarge);
+    }
+    let snapshot: Snapshot = serde_json::from_slice(&turn.history).map_err(|_| invalid)?;
+    let info = &snapshot.info;
+    let state = &snapshot.state;
+    let [
+        (InfinityMessage::User { content }, input),
+        (
+            InfinityMessage::ToolCall {
+                call,
+                display_as: None,
+            },
+            _,
+        ),
+    ] = snapshot.messages.as_slice()
+    else {
+        return Err(invalid);
+    };
+    if snapshot.version != 1
+        || run.scope()
+            != [
+                snapshot.tenant.as_str(),
+                snapshot.principal.as_str(),
+                info.root_thread_id.as_ref(),
+            ]
+        || info.parent_thread_id.is_some()
+        || info.spawn_message_order.is_some()
+        || info.spawn_tool_call_id.is_some()
+        || info.closed
+        || info.is_subscription_event
+        || info.is_compaction
+        || info.fresh_context
+        || state.metadata.is_some()
+        || !state.subscriptions.is_empty()
+        || !state.pending_user_choices.is_empty()
+        || state.processed_message_ids.len() != 1
+        || !state.processed_message_ids.contains(input)
+        || input != turn.input_key.as_str()
+        || turn.revision != 1
+        || *content != UserContent::text(std::str::from_utf8(&turn.payload).map_err(|_| invalid)?)
+        || turn.tool != tool_key()
+        || call.function.name != ACTION
+        || call.id != CALL
+        || call.call_id.is_some()
+        || turn.arguments.len() != 1
+        || call.function.arguments != json!({"value": turn.arguments[0]})
+    {
+        return Err(invalid);
+    }
+    Ok(snapshot)
+}
+
+struct Pending {
+    system: LaunchingSystem<InMemoryConversationStore, InMemoryStateStore, NoRapHttp>,
+    thread: ThreadHandle,
+    run: AgentRun,
+    _permit: OwnedSemaphorePermit,
+}
+
+async fn prepare(slots: &Arc<Semaphore>) -> Result<(Pending, AgentTurn), TryAcquireError> {
+    let permit = slots.clone().try_acquire_owned()?;
+    let (model, mut control) = model();
+    let history = InMemoryConversationStore::new();
+    let state = InMemoryStateStore::new();
+    let (tx, mut rx) = mpsc::channel(1);
+    let tool = Double {
+        pending: Some(tx),
+        ..Default::default()
+    };
+    let system = AgentSystemBuilder::new_local(history.clone(), state.clone(), model)
+        .without_builtin_tools()
+        .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
+        .start();
+    let mut thread = system.thread_builder().launch().await;
+    let id = thread.thread_id().to_owned();
+    let run = AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap();
+    tool.grant.lock().unwrap().thread = Some(id.clone());
+    thread
+        .send(InputMessage::user_text(id.clone(), TEXT), INPUT)
+        .await
+        .unwrap();
+    let request = control.next_request().await;
+    assert_eq!(request.tools.len(), 1);
+    assert_eq!(request.tools[0].name, ACTION);
+    control.send_tool_call(CALL, ACTION, json!({"value":21}));
+    control.finish();
+    finish(&mut thread).await;
+    let (call, argument) = rx.recv().await.unwrap();
+    assert_eq!(call.to_string(), CALL);
+    assert!(tool.grant.lock().unwrap().receipt.is_none());
+    let snapshot = Snapshot {
+        version: 1,
+        tenant: TENANT.into(),
+        principal: PRINCIPAL.into(),
+        info: history.thread_info(&id).unwrap(),
+        messages: history.thread_messages(&id).unwrap(),
+        state: state.thread_state(&id),
+    };
+    let turn = AgentTurn {
+        input_key: EnqueueKey::new(INPUT).unwrap(),
+        revision: 1,
+        payload: TEXT.as_bytes().to_vec(),
+        history: serde_json::to_vec(&snapshot).unwrap(),
+        tool: tool_key(),
+        arguments: vec![argument],
+    };
+    Ok((
+        Pending {
+            system,
+            thread,
+            run,
+            _permit: permit,
+        },
+        turn,
+    ))
+}
+
+async fn start(
+    slots: &Arc<Semaphore>,
+    store: &SurrealTurnStore,
+) -> Result<Pending, TryAcquireError> {
+    let (pending, turn) = prepare(slots).await?;
+    validate(&pending.run, &turn).unwrap();
+    assert_eq!(
+        store.reserve(&pending.run, &turn).await,
+        Ok(Deduplication::Inserted(()))
+    );
+    Ok(pending)
+}
+
+impl Pending {
+    async fn stop(self) -> AgentRun {
+        assert!(!self.system.is_idle());
+        self.system.shutdown().await;
+        assert!(self.thread.events.is_closed());
+        self.run
+    }
+}
+
+async fn connect(server: &Server) -> SurrealTurnStore {
+    SurrealTurnStore::new(&server.runtime().await, TIMEOUT).unwrap()
+}
+
+async fn restart(server: &mut Server) -> SurrealTurnStore {
+    server.crash();
+    server.start(false).await;
+    connect(server).await
+}
+
+// A synthetic destination with its own commit and a unique per-action key.
+fn destination(run: &AgentRun) -> RecordId {
+    let mut key = run.scope().to_vec();
+    key.push(INPUT);
+    RecordId::new("fixture_effect", Array::from(key))
+}
+
+async fn lookup(server: &Server, run: &AgentRun) -> Option<u16> {
+    server
+        .runtime()
+        .await
+        .query("SELECT VALUE output FROM ONLY $effect")
+        .bind(("effect", destination(run)))
+        .await
+        .unwrap()
+        .check()
+        .unwrap()
+        .take(0)
+        .unwrap()
+}
+
+fn approved_snapshot(run: &AgentRun, turn: &AgentTurn) -> Result<Snapshot, JobError> {
+    let [tenant, principal, _] = run.scope();
+    if tenant != TENANT
+        || principal != PRINCIPAL
+        || turn.input_key.as_str() != INPUT
+        || turn.payload != TEXT.as_bytes()
+        || turn.arguments != [21]
+    {
+        return Err(JobError::InvalidState);
+    }
+    validate(run, turn)
+}
+
+fn permitted(run: &AgentRun, turn: &AgentTurn) -> bool {
+    approved_snapshot(run, turn).is_ok()
+}
+
+fn recover(run: &AgentRun, turn: &AgentTurn, receipt: &[u8]) -> Result<Checkpoint, JobError> {
+    let snapshot = approved_snapshot(run, turn)?;
+    let result = u16::from_be_bytes(receipt.try_into().map_err(|_| JobError::InvalidState)?);
+    if result != 2 * u16::from(turn.arguments[0]) {
+        return Err(JobError::IdempotencyConflict);
+    }
+    let grant = Grant {
+        thread: Some(snapshot.info.root_thread_id.clone()),
+        revoked: false,
+        receipt: Some((CALL.into(), result)),
+    };
+    Ok(Checkpoint {
+        info: snapshot.info,
+        messages: snapshot.messages,
+        state: snapshot.state,
+        grant,
+    })
+}
+
+#[test]
+fn inconsistent_checkpoint_never_reaches_the_runtime() {
+    run(async {
+        let slots = Arc::new(Semaphore::new(1));
+        let (pending, mut turn) = prepare(&slots).await.unwrap();
+        let scope = pending.stop().await;
+        let receipt = 42u16.to_be_bytes();
+        assert!(recover(&scope, &turn, &receipt).is_ok());
+        assert!(recover(&scope, &turn, &[42]).is_err());
+        assert!(matches!(
+            recover(&scope, &turn, &43u16.to_be_bytes()),
+            Err(JobError::IdempotencyConflict)
+        ));
+        let other = AgentRun::new(TENANT, PRINCIPAL, "other").unwrap();
+        assert!(recover(&other, &turn, &receipt).is_err());
+        let original = turn.history.clone();
+        for corrupt in [
+            |s: &mut Snapshot| s.state.processed_message_ids.clear(),
+            |s: &mut Snapshot| s.version += 1,
+            |s: &mut Snapshot| s.principal = "someone-else".into(),
+            |s: &mut Snapshot| s.messages.push(s.messages[0].clone()),
+            |s: &mut Snapshot| s.messages[0].1 = "stale".into(),
+            |s: &mut Snapshot| s.info.closed = true,
+            |s: &mut Snapshot| {
+                let InfinityMessage::ToolCall { call, .. } = &mut s.messages[1].0 else {
+                    unreachable!()
+                };
+                call.function.arguments = json!({"value":22});
+            },
+        ] {
+            let mut snapshot = serde_json::from_slice(&original).unwrap();
+            corrupt(&mut snapshot);
+            turn.history = serde_json::to_vec(&snapshot).unwrap();
+            assert!(!permitted(&scope, &turn));
+            assert!(recover(&scope, &turn, &receipt).is_err());
+        }
+        turn.history = b"{".to_vec();
+        assert!(!permitted(&scope, &turn));
+        turn.history = vec![0; 65537];
+        assert!(matches!(
+            recover(&scope, &turn, &receipt),
+            Err(JobError::PayloadTooLarge)
+        ));
+    });
+}
+
+async fn reconcile(
+    store: &SurrealTurnStore,
+    run: &AgentRun,
+    key: &EnqueueKey,
+    receipt: &[u8],
+) -> Result<Deduplication<()>, JobError> {
+    let saved = store.get(run, key).await?.ok_or(JobError::NotFound)?;
+    if !matches!(
+        saved.state,
+        ActionState::Dispatched | ActionState::Completed(_)
+    ) {
+        return Err(JobError::InvalidState);
+    }
+    // The store treats receipts as opaque. Check the result before it becomes immutable.
+    recover(run, &saved.turn, receipt)?;
+    store.complete(run, key, receipt).await
+}
+
+async fn exercise() {
+    let binary = std::env::var_os("MIRA_EXECUTION_SURREAL_BINARY").unwrap();
+    let mut server = Server::new(Path::new(&binary)).await;
+    let owner = server.owner().await;
+    owner
+        .query(
+            "DEFINE USER worker ON DATABASE PASSWORD 'synthetic-execution-worker' ROLES EDITOR;
+        DEFINE TABLE fixture_effect SCHEMAFULL PERMISSIONS NONE;
+        DEFINE FIELD output ON fixture_effect TYPE int;",
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    owner.query(AGENT_SCHEMA_V1).await.unwrap().check().unwrap();
+    drop(owner);
+    let slots = Arc::new(Semaphore::new(1));
+    let key = EnqueueKey::new(INPUT).unwrap();
+    let store = connect(&server).await;
+    let pending = start(&slots, &store).await.unwrap();
+    assert!(matches!(
+        start(&slots, &store).await,
+        Err(TryAcquireError::NoPermits)
+    ));
+    // Cancel at the durable boundary before stopping the waiting driver.
+    assert!(
+        store
+            .dispatch(&pending.run, &key, |_, _| false)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let cancelled = pending.stop().await;
+    assert_eq!(slots.available_permits(), 1);
+    let run = start(&slots, &store).await.unwrap().stop().await;
+    drop(store);
+
+    let store = restart(&mut server).await;
+    assert!(store.latest(&cancelled).await.unwrap().unwrap().state == ActionState::Revoked);
+    assert!(matches!(
+        store.dispatch(&cancelled, &key, permitted).await,
+        Err(JobError::InvalidState)
+    ));
+    assert!(lookup(&server, &cancelled).await.is_none());
+    let action = store
+        .dispatch(&run, &key, permitted)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(permitted(&run, &action));
+    let value = 2 * u16::from(action.arguments[0]);
+    server
+        .runtime()
+        .await
+        .query("CREATE $effect SET output = $value")
+        .bind(("effect", destination(&run)))
+        .bind(("value", value))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    drop(store);
+
+    // Crash after the effect but before its acknowledgement reaches Mira.
+    let store = restart(&mut server).await;
+    assert!(matches!(
+        store.dispatch(&run, &key, permitted).await,
+        Err(JobError::InvalidState)
+    ));
+    assert_eq!(
+        reconcile(&store, &run, &key, &43u16.to_be_bytes()).await,
+        Err(JobError::IdempotencyConflict)
+    );
+    assert!(store.get(&run, &key).await.unwrap().unwrap().state == ActionState::Dispatched);
+    let receipt = lookup(&server, &run).await.unwrap().to_be_bytes();
+    assert_eq!(
+        reconcile(&store, &run, &key, &receipt).await,
+        Ok(Deduplication::Inserted(()))
+    );
+    drop(store);
+
+    let store = restart(&mut server).await;
+    assert_eq!(
+        reconcile(&store, &run, &key, &receipt).await,
+        Ok(Deduplication::Existing(()))
+    );
+    let saved = store.get(&run, &key).await.unwrap().unwrap();
+    let ActionState::Completed(bytes) = saved.state else {
+        panic!("missing receipt")
+    };
+    let _slot = slots.try_acquire().unwrap();
+    let checkpoint = recover(&run, &saved.turn, &bytes).unwrap();
+    restore(checkpoint, Recovery::Complete).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the approved SurrealDB binary and an isolated loopback environment"]
+async fn live_infinity_recovery() {
+    timeout(
+        Duration::from_secs(30),
+        LocalSet::new().run_until(exercise()),
+    )
+    .await
+    .unwrap();
+}

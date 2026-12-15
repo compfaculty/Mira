@@ -34,11 +34,25 @@ On 2026-12-16 the [standalone test workspace](../../experiments/infinity-local/t
 
 **Decision for the spike.** Keep the adapter experimental. A complete snapshot is sufficient for this controlled recovery. The two store calls in `event_processor.rs` can leave history ahead of processed IDs. The harness checkpoints after the synthetic action and cannot protect the interval between a real effect and recording its receipt. Its JSON file is a disposable fixture for a single thread with no compaction, children or subscriptions. It has no supported upgrade path. Discard it after the run.
 
-[M5-01b](../../plans/status.md#m5-01b-durable-turns) verified atomic turn storage and recovery using synthetic checkpoints against the approved database fixture. The next experiment must persist and validate the mock runtime’s actual checkpoint. Revalidate the grant before dispatch and reuse the action key for downstream idempotency. Bounded admission, cancellation during tool work, approval expiry and provider cost accounting remain open. Defer production integration until the required guarantees have evidence.
+[M5-01b](../../plans/status.md#m5-01b-durable-turns) verified atomic turn storage and recovery using synthetic checkpoints against the approved database fixture.
+
+## M5-01c durable Infinity checkpoint
+
+The [durable probe](../../experiments/infinity-local/tests/local/durable.rs) runs one root thread with the mock provider and one pending tool call. It captures Infinity's real thread information, messages and processed IDs. The host validates a versioned checkpoint of at most 64 KiB against the tenant, principal, thread, input, tool version, call ID and arguments. Authority comes from the fixture host. Stored history cannot issue grants.
+
+The host admits one active runtime and queues one validated tool request. Additional starts fail immediately while the slot is held. Cancellation commits a denial before shutting down the waiting driver. A fresh session after restart found the cancelled turn revoked and no destination effect.
+
+The successful case uses three hard database restarts with synchronous SurrealKV writes.
+
+1. After reservation, the host restarts the database and authorizes the stored action. A synthetic destination commits the doubled byte under the scoped input key in a separate transaction.
+2. After the effect and before acknowledgement, recovery refuses a second dispatch. An incorrect receipt leaves the turn dispatched. The host looks up the original result and validates it before committing completion.
+3. After completion, repeating the receipt returns the existing record. A new Infinity runtime restores the pending call and consumes the result. Replaying the input and result leaves one copy of each.
+
+The probe rejects missing IDs, altered arguments, a different scope, unsupported versions, duplicate messages, malformed history and inconsistent results. It covers a controlled runtime shutdown and hard database restarts. The synthetic destination shares the database. This does not establish recovery from an independent service outage, interrupt an already executing effect or bound every internal Infinity queue. The JSON format is test-only. Discard the fixture after each run. Provider cost reservation and approval expiry remain open before adapter adoption.
 
 ### Reproduction
 
-The four published Infinity and RAP 0.2.0 packages report the reviewed revision in their archive metadata. This is a provenance signal, not a signature. The separate lockfile has SHA-256 `353b5de980464459e77243d0b9d9c3f9119ad9a93d5b49b99620114489283643`. The Linux ARM64 metadata graph has 155 registry packages, 28 custom builds and 14 proc macros. Native links include aws-lc-rs, aws-lc-sys and ring. The root workspace normal and build graph excludes Infinity and RAP. No fresh advisory, license-policy or vet run was available.
+The four published Infinity and RAP 0.2.0 packages report the reviewed revision in their archive metadata. This is a provenance signal, not a signature. The experiment lockfile SHA-256 is `d35fa462a0655f994bec16daf389faf466607bab404de46b88787faeb0cb6bf5`. All added pins match the root lockfile. On Linux ARM64 the default probe has 155 registry packages, 28 custom builds and 14 proc macros. With `durable` it has 310 registry packages, 42 custom builds and 21 proc macros. Native links include aws-lc-rs, aws-lc-sys and ring. The root workspace normal and build graph excludes Infinity and RAP. No fresh advisory, license-policy or vet run was available.
 
 Run from the repository root. Fetch in a separate retrieval environment with a dedicated Cargo home. The following example uses an empty build directory and a cache containing only public registry inputs. Do not mount credentials or a Docker socket.
 
@@ -50,12 +64,23 @@ docker pull --platform linux/arm64 "$image"
 CARGO_HOME="$cache" cargo fetch --locked --manifest-path "$probe/Cargo.toml" --target aarch64-unknown-linux-gnu
 docker run --rm --pull never --platform linux/arm64 --network none \
   --cap-drop ALL --security-opt no-new-privileges --memory 5g --cpus 3 --pids-limit 384 \
-  --mount "type=bind,source=$probe,target=/source,readonly" \
+  --mount "type=bind,source=$PWD/Cargo.toml,target=/source/Cargo.toml,readonly" \
+  --mount "type=bind,source=$PWD/crates/mira-execution,target=/source/crates/mira-execution,readonly" \
+  --mount "type=bind,source=$probe,target=/source/experiments/infinity-local,readonly" \
   --mount "type=bind,source=$cache/registry/cache,target=/cargo/registry/cache,readonly" \
   --mount "type=bind,source=$cache/registry/index,target=/cargo/registry/index,readonly" \
   --env CARGO_HOME=/cargo --env CARGO_TARGET_DIR=/tmp/target \
   --env RUSTUP_TOOLCHAIN=1.100.0-aarch64-unknown-linux-gnu \
-  --workdir /source "$image" timeout 360 cargo test --offline --locked -j 3 --test local
+  --workdir /source/experiments/infinity-local "$image" timeout 360 cargo test --offline --locked -j 3 --test local
 ```
 
 Expect three passing tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
+
+For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect four passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
+
+```sh
+timeout 360 bash -ec '
+  cargo test --locked --offline -j 3 --features durable --test local
+  cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+'
+```

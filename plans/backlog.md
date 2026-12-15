@@ -31,7 +31,8 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M5-01 | M5 | [Infinity local spike](../docs/research/infinity-evaluation.md) — in progress | Verify recovery, admission limits, cancellation, permission and budget behavior before adapter work. |
 | M5-01a | M5 | Isolated runtime and restart — verified locally | [Mock model, typed tool, shutdown, denials and split-state replay](status.md#m5-01a-isolated-infinity-runtime) |
 | M5-01b | M5 | Durable input and action recovery — verified locally | [Scoped reservations, rollback, restart, competing dispatch and revoked grants](status.md#m5-01b-durable-turns) |
-| M5-01c | M5 | Connect the isolated runtime to durable turns — next | Restore a real mock-provider checkpoint from SurrealDB, reject inconsistent history and reconcile the same action receipt across restart. Bound admission and test cancellation while a tool is pending. |
+| M5-01c | M5 | Connect the isolated runtime to durable turns — verified locally | [Real checkpoint validation, admission, pending cancellation and receipt recovery](status.md#m5-01c-durable-infinity-checkpoint) |
+| M5-01d | M5 | Provider budget and approval checks — next | Use the isolated fake provider to test pre-dispatch reservation, missing usage, duplicate settlement and expired or replayed approvals. Denials must prevent the associated call. |
 | M5-02 | M5 | Mira adapter and policy | Typed tools, approvals, budgets, cancellation |
 | M5-03 | M5 | Agent admin view and optional profiles | Authorized status/controls; no-AI graph verified |
 | M6-01 | M6 | Quality and productivity measurements | Reproducible benchmark report |

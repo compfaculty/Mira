@@ -7,6 +7,13 @@ publish = false
 edition = "2024"
 rust-version = "1.100"
 
+[features]
+durable = ["dep:mira-execution", "dep:surrealdb"]
+
+[dependencies]
+mira-execution = { path = "../../crates/mira-execution", features = ["surrealdb"], optional = true }
+surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"], optional = true }
+
 [dev-dependencies]
 async-trait = "=0.1.92"
 infinity-agent-core = "=0.2.0"

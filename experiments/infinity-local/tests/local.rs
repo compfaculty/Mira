@@ -1,6 +1,13 @@
 //! Single-thread, synthetic conformance probe. No production provider or external tools.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "durable")]
+#[path = "local/durable.rs"]
+mod durable;
+#[cfg(feature = "durable")]
+#[path = "../../../crates/mira-execution/tests/support/server.rs"]
+mod server;
+
 use async_trait::async_trait;
 use infinity_agent_core::{
     message::{InfinityMessage, InputMessage, InputMessageContent},
@@ -47,7 +54,11 @@ struct Grant {
 }
 
 #[derive(Clone, Default)]
-struct Double(Arc<Mutex<Grant>>);
+struct Double {
+    grant: Arc<Mutex<Grant>>,
+    // In durable mode hand the validated request back to the host before any effect.
+    pending: Option<tokio::sync::mpsc::Sender<(ToolCallId, u8)>>,
+}
 
 #[async_trait]
 impl Tool<ChannelSender> for Double {
@@ -70,14 +81,18 @@ impl Tool<ChannelSender> for Double {
         context: &ToolContext<ChannelSender>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let args: Arguments = serde_json::from_value(args)?;
-        let mut grant = self.0.lock().unwrap();
+        let mut grant = self.grant.lock().unwrap();
         if grant.thread.as_ref() != Some(&context.group_id) || grant.revoked {
             return Err("denied".into());
         }
         if grant.receipt.is_some() {
             return Err("budget exhausted".into());
         }
-        grant.receipt = Some((id, 2 * u16::from(args.value)));
+        if let Some(queue) = &self.pending {
+            queue.try_send((id, args.value)).map_err(|_| "busy")?;
+        } else {
+            grant.receipt = Some((id, 2 * u16::from(args.value)));
+        }
         Ok(())
     }
 }
@@ -122,7 +137,7 @@ async fn dispatch_and_exit() {
         .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
         .start();
     let mut thread = system.thread_builder().launch().await;
-    tool.0.lock().unwrap().thread = Some(thread.thread_id().to_owned());
+    tool.grant.lock().unwrap().thread = Some(thread.thread_id().to_owned());
     thread
         .send(
             InputMessage::user_text(thread.thread_id().to_owned(), "double 21"),
@@ -141,7 +156,7 @@ async fn dispatch_and_exit() {
         info: history.thread_info(id).unwrap(),
         messages: history.thread_messages(id).unwrap(),
         state: state.thread_state(id),
-        grant: std::mem::take(&mut *tool.0.lock().unwrap()),
+        grant: std::mem::take(&mut *tool.grant.lock().unwrap()),
     };
     assert!(snapshot.state.processed_message_ids.contains("input-1"));
     assert_eq!(snapshot.grant.receipt, Some((CALL.into(), 42)));
@@ -176,7 +191,10 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
     history.set_thread_info(&id, snapshot.info);
     history.set_thread_messages(&id, snapshot.messages);
     state.set_thread_state(&id, snapshot.state);
-    let tool = Double(Arc::new(Mutex::new(snapshot.grant)));
+    let tool = Double {
+        grant: Arc::new(Mutex::new(snapshot.grant)),
+        pending: None,
+    };
     let (model, mut control) = model();
     let system = AgentSystemBuilder::new_local(history.clone(), state.clone(), model)
         .without_builtin_tools()
@@ -267,7 +285,7 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
             .count(),
         1
     );
-    assert_eq!(tool.0.lock().unwrap().receipt, Some((CALL.into(), 42)));
+    assert_eq!(tool.grant.lock().unwrap().receipt, Some((CALL.into(), 42)));
 }
 
 fn run(future: impl Future<Output = ()>) {
@@ -336,7 +354,7 @@ fn dispatch_checks_live_permission_schema_and_budget() {
             ("spent", json!({"value":4})),
         ] {
             let prior = (case == "spent").then(|| (CALL.into(), 42));
-            *tool.0.lock().unwrap() = Grant {
+            *tool.grant.lock().unwrap() = Grant {
                 thread: Some(if case == "wrong-thread" {
                     "elsewhere".into()
                 } else {
@@ -348,7 +366,7 @@ fn dispatch_checks_live_permission_schema_and_budget() {
             thread.send_user_text("try").await.unwrap();
             control.next_request().await;
             // Revoke after the model received the schema, before dispatch.
-            tool.0.lock().unwrap().revoked = case == "revoked";
+            tool.grant.lock().unwrap().revoked = case == "revoked";
             control.send_tool_call(case, ACTION, args);
             control.finish();
             finish(&mut thread).await;
@@ -358,7 +376,7 @@ fn dispatch_checks_live_permission_schema_and_budget() {
                 if matches!(content.first(), Some(UserContent::ToolResult(result)) if result.id == case
                     && result.content == [ToolResultContent::text("Error: Tool call failed")]))
             );
-            assert_eq!(tool.0.lock().unwrap().receipt, prior);
+            assert_eq!(tool.grant.lock().unwrap().receipt, prior);
             control.send_text("stopped");
             control.finish();
             finish(&mut thread).await;
