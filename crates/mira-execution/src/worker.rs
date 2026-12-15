@@ -123,7 +123,10 @@ impl<S: JobStore> JobWorker<S> {
         // Confirm the claim is still live before entering application code.
         let mut lease_until = match self.store_call(self.store.heartbeat(fence)).await? {
             Heartbeat::Renewed { valid_for } => checked_at + valid_for.min(policy.duration()),
-            Heartbeat::CancelRequested { .. } => return self.finish_cancel(fence).await,
+            Heartbeat::CancelRequested { valid_for } => {
+                let until = checked_at + valid_for.min(policy.duration());
+                return self.finish_cancel(fence, until).await;
+            }
         };
         if Instant::now() >= lease_until {
             return Err(JobError::StaleAttempt);
@@ -165,10 +168,7 @@ impl<S: JobStore> JobWorker<S> {
                 }
                 _ = heartbeat.tick(), if !cancelling => {
                     let checked_at = Instant::now();
-                    let renewed = time::timeout_at(
-                        lease_until,
-                        self.store_call(self.store.heartbeat(fence)),
-                    ).await.map_err(|_| JobError::StaleAttempt)??;
+                    let renewed = self.lease_call(lease_until, self.store.heartbeat(fence)).await?;
                     match renewed {
                         Heartbeat::Renewed { valid_for } => {
                             lease_until = checked_at + valid_for.min(policy.duration());
@@ -183,28 +183,58 @@ impl<S: JobStore> JobWorker<S> {
             }
         };
         if cancelling {
-            return self.finish_cancel(fence).await;
+            return self.finish_cancel(fence, lease_until).await;
         }
         let result = match outcome {
             DispatchOutcome::Success => self
-                .store_call(self.store.complete(fence))
+                .lease_call(lease_until, self.store.complete(fence))
                 .await
                 .map(|()| JobState::Succeeded),
-            DispatchOutcome::Retry => self.store_call(self.store.schedule_retry(fence)).await,
+            DispatchOutcome::Retry => {
+                self.lease_call(lease_until, self.store.schedule_retry(fence))
+                    .await
+            }
             DispatchOutcome::Fail(failure) => self
-                .store_call(self.store.fail(fence, failure))
+                .lease_call(lease_until, self.store.fail(fence, failure))
                 .await
                 .map(|()| JobState::Failed),
         };
         match result {
-            Err(JobError::CancelRequested) => self.finish_cancel(fence).await,
+            Err(JobError::CancelRequested) => self.finish_cancel(fence, lease_until).await,
             result => result,
         }
     }
 
-    async fn finish_cancel(&self, fence: AttemptFence) -> Result<JobState, JobError> {
-        self.store_call(self.store.cancel(fence)).await?;
+    async fn finish_cancel(
+        &self,
+        fence: AttemptFence,
+        lease_until: Instant,
+    ) -> Result<JobState, JobError> {
+        self.lease_call(lease_until, self.store.cancel(fence))
+            .await?;
         Ok(JobState::Cancelled)
+    }
+
+    // A delayed acknowledgement can outlive the attempt. Leave reconciliation
+    // to the next poll instead of holding a slot beyond the confirmed lease.
+    async fn lease_call<T>(
+        &self,
+        lease_until: Instant,
+        call: impl Future<Output = Result<T, JobError>>,
+    ) -> Result<T, JobError> {
+        let now = Instant::now();
+        if now >= lease_until {
+            return Err(JobError::StaleAttempt);
+        }
+        let store_until = now + self.store_timeout;
+        let error = if lease_until <= store_until {
+            JobError::StaleAttempt
+        } else {
+            JobError::StoreTimeout
+        };
+        time::timeout_at(lease_until.min(store_until), call)
+            .await
+            .map_err(|_| error)?
     }
 
     async fn store_call<T>(

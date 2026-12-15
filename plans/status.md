@@ -1,6 +1,10 @@
 # Current status
 
-Last updated: 2026-12-06.
+Updated 2026-12-16.
+
+**M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
+
+**Next framework task** — [M5-01](../docs/research/infinity-evaluation.md) will exercise the pinned Infinity runtime offline with a fake provider and tool. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -26,7 +30,6 @@ Last updated: 2026-12-06.
 - M2-06 adds bounded signal-driven shutdown for the reference and generated apps in all four server modes. [Verification](#m2-graceful-shutdown)
 - M3-02b implements the server-rendered admin boundary under approved ADR 0005. M3-02c wires the boundary into the TOTP reference and generated apps. [Verification](#m3-02c-mounted-admin-and-surrealdb-audit)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
-- M2 scope: built-in HTTPS with supplied certificates or opt-in Let's Encrypt, and built-in user auth with QR-based authenticator-app TOTP. Both are planned in [web foundations](../docs/specs/web-foundations.md) and tracked as M2-04 and M2-05.
 
 ## M1 HTTP baseline
 
@@ -705,6 +708,24 @@ MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal cargo test -p mira-execution --f
 
 Independent review checked the revision guard, event scope and ownership receipts. The adapter uses application-driven polling of persisted state. Event producers can retry early deliveries against their exact wait position.
 
+## M4-03 worker settlement and restart coverage
+
+Paused-time tests reproduced a worker holding a slot past lease expiry during stalled settlement and a delayed poll reporting the wrong timeout. Independent review identified the delayed-poll case. Renewals and settlement now share one deadline, with lease expiry winning ties. The store remains authoritative after a lost acknowledgement. No schema, dependency or public signature changes.
+
+On 2026-12-16 the following checks passed locally with Rust 1.100.0. The workspace passed 56 tests with one shutdown fixture ignored. The SurrealDB feature suite passed 19 tests with two live fixtures ignored. The documentation run found zero doctests.
+
+```sh
+cargo fmt --all -- --check
+cargo test -p mira-execution --locked --offline --test contract settlement
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy -p mira-execution --features surrealdb --all-targets --locked --offline -j 2 -- -D warnings
+```
+
+The existing private-fixture CI job runs the feature suite and explicitly selects the ignored restart tests in a separate network-disabled container. YAML parsing, Bash syntax and five simulated output checks passed. The guard rejects either missing test, both missing tests and a failing command. The previously recorded local server binary was unavailable. Live and hosted verification of this revision remain pending. Cargo audit, deny and vet were unavailable.
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -738,3 +759,7 @@ Independent review checked the revision guard, event scope and ownership receipt
 | 2026-12-05 | M2-02 password sign-in timing | [Argon2 fallback and denial-path verification](#password-sign-in-timing) | Verified default-cost mitigation. Production rate limiting and wider policy remain open |
 | 2026-12-06 | M2-02 HTTPS login limits | [Shared budgets, rollback, and restart verification](#https-login-rate-limiting) | Reference and generated apps passed. Wider authorization policy remains open |
 | 2026-12-06 | M2-02 HTTPS enrollment and reset limits | [Shared password budgets and verification](#shared-https-password-budgets-for-enrollment-and-reset) | Reference and generated apps passed the cross-route regression. Wider authorization policy remains open |
+| 2026-12-06 | M3 admin | [Mounted CRUD and audit](#m3-02c-mounted-admin-and-surrealdb-audit) | Reference and generated apps verified |
+| 2026-12-06 | M4-01 jobs | [Durable store](#m4-01b-surrealdb-job-store-and-restart) | Lease recovery, outbox and redrive verified |
+| 2026-12-07 | M4-02 workflows | [Durable workflows](#m4-02-durable-workflows) | Restart and event deduplication verified |
+| 2026-12-16 | M4-03 worker settlement | [Regression checks](#m4-03-worker-settlement-and-restart-coverage) | Local checks passed, hosted restart verification pending |

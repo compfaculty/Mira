@@ -480,6 +480,68 @@ async fn dropping_worker_recovers_the_job_for_another_worker() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn settlement_releases_the_slot_at_the_earlier_deadline() {
+    for (input, fault, timeout, expected, state) in [
+        (
+            3,
+            Fault::CompleteHang,
+            30,
+            JobError::StaleAttempt,
+            JobState::Running,
+        ),
+        (
+            2,
+            Fault::CancelHang,
+            30,
+            JobError::StaleAttempt,
+            JobState::CancelRequested,
+        ),
+        (
+            3,
+            Fault::CompleteHang,
+            1,
+            JobError::StoreTimeout,
+            JobState::Running,
+        ),
+    ] {
+        let store = Arc::new(MemoryStore::default());
+        let (registry, _, _) = controlled(&store, 2);
+        let id = enqueue(&store, &registry, &[input]).await;
+        let worker = JobWorker::new(store.clone(), registry, 1, seconds(timeout)).unwrap();
+        store.fault(fault);
+        let start = time::Instant::now();
+        assert_eq!(worker.run_one().await, Err(expected));
+        assert_eq!(start.elapsed(), seconds(timeout.min(10)));
+        assert_eq!(store.read(id, JobRecord::state), state);
+        assert_eq!(worker.run_one().await, Ok(None));
+        if timeout > 10 {
+            let recovered = if input == 2 {
+                JobState::Cancelled
+            } else {
+                JobState::RetryScheduled
+            };
+            assert_eq!(store.read(id, JobRecord::state), recovered);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_settlement_poll_preserves_the_first_deadline() {
+    for timeout in [10, 30] {
+        let store = Arc::new(MemoryStore::default());
+        let (registry, _, _) = controlled(&store, 2);
+        enqueue(&store, &registry, &[3]).await;
+        let worker = JobWorker::new(store.clone(), registry, 1, seconds(timeout)).unwrap();
+        store.fault(Fault::CompleteHang);
+        let mut attempt = std::pin::pin!(worker.run_one());
+        assert!(time::timeout(seconds(1), &mut attempt).await.is_err());
+        // Resume polling after both the ten-second lease and store timeout.
+        time::advance(seconds(31)).await;
+        assert_eq!(attempt.await, Err(JobError::StaleAttempt));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn timeout_and_ambiguous_completion_preserve_store_truth() {
     let store = Arc::new(MemoryStore::default());
     let (registry, started, _) = controlled(&store, 2);

@@ -21,6 +21,8 @@ struct Data {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
+    CompleteHang,
+    CancelHang,
     CompleteUnavailable,
     CompleteAfterCommit,
     HeartbeatHang,
@@ -134,6 +136,9 @@ impl JobStore for MemoryStore {
     }
 
     async fn complete(&self, fence: AttemptFence) -> Result<(), JobError> {
+        if self.data.lock().unwrap().fault == Some(Fault::CompleteHang) {
+            return std::future::pending().await;
+        }
         let (mut data, now) = self.transaction();
         if data.fault == Some(Fault::CompleteUnavailable) {
             data.fault = None;
@@ -156,6 +161,9 @@ impl JobStore for MemoryStore {
     }
 
     async fn cancel(&self, fence: AttemptFence) -> Result<(), JobError> {
+        if self.data.lock().unwrap().fault == Some(Fault::CancelHang) {
+            return std::future::pending().await;
+        }
         self.fenced(fence, |record, now| record.cancel(fence, now))
     }
 

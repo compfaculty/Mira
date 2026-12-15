@@ -5,14 +5,14 @@
 [![CI status on main](https://github.com/compfaculty/Mira/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/compfaculty/Mira/actions/workflows/ci.yml?query=branch%3Amain)
 [![Core line coverage snapshot 100%](.github/badges/coverage.svg)](plans/status.md#mira-core-coverage-snapshot)
 [![Rust 1.100.0](.github/badges/rust.svg)](rust-toolchain.toml)
-[![Development milestone M1](.github/badges/milestone.svg)](plans/status.md)
+[![Development milestone M4 — Durable execution](.github/badges/milestone.svg)](plans/status.md)
 
 [Quickstart](#quickstart) · [Development](#development) · [Architecture](docs/03-architecture.md) · [Roadmap](plans/roadmap.md)
 
 Mira aims to bring routing, persistence, authentication, administration, and background execution into one Rust framework. AI agents are planned as an optional runtime profile.
 
 > [!NOTE]
-> Mira is in early development. The Axum HTTP core serves liveness, and the reference app has an opt-in SurrealDB profile with migrations, readiness, and item CRUD. [Baseline decision](docs/adr/0004-baseline-selection.md)
+> Mira is in early development. The Axum reference app supports opt-in SurrealDB migrations, authenticated CRUD and a server-rendered admin interface with two-factor sign-in. The separate `mira-execution` crate supports [durable jobs and workflows](docs/specs/execution.md) with lease recovery and persisted event waits. [Baseline decision](docs/adr/0004-baseline-selection.md)
 
 ## Quickstart
 

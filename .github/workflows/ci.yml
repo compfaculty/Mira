@@ -36,7 +36,7 @@ jobs:
     # The approved database binary is a private fixture.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -123,3 +123,21 @@ jobs:
             --env CARGO_HOME=/cargo --env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" \
             --workdir /source "$RUST_IMAGE" python3 -B crates/mira/tests/acme_pebble_auth.py \
             /fixtures/pebble /fixtures/pebble-challtestsrv /fixtures/surreal
+
+      - name: Verify execution and both database restart scenarios
+        run: |
+          test_dir="$RUNNER_TEMP/pebble-totp"
+          docker run --rm --pull never --platform linux/arm64 --network none \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$test_dir/fixtures/surreal,target=/fixtures/surreal,readonly" \
+            --mount "type=bind,source=$test_dir/cargo/registry,target=/cargo/registry,readonly" \
+            --env CARGO_HOME=/cargo --env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" \
+            --env CARGO_TARGET_DIR=/tmp/target --env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal \
+            --workdir /source "$RUST_IMAGE" bash -euo pipefail -c '
+              suite=(cargo test -p mira-execution --features surrealdb --locked --offline -j 2)
+              "${suite[@]}"
+              "${suite[@]}" --test surreal_restart -- --ignored --test-threads=1 --format pretty --color never | tee /tmp/restarts
+              grep -Fx "test live_database_restart_and_transactional_contract ... ok" /tmp/restarts
+              grep -Fx "test workflow_tests::live_workflow_checkpoints_and_waits_survive_restarts ... ok" /tmp/restarts
+            '
