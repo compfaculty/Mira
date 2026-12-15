@@ -19,3 +19,43 @@ The upstream architecture describes yielding at tool calls and restoring state f
 The isolated Linux ARM64 `infinity-local` consumer resolved, produced a dependency tree, and passed `cargo check --locked --offline`. It enabled the mock provider protocol. The research license check exited 0. RustSec reported maintenance warnings for `chrono`, `chrono-tz`, and `smartstring`. No Infinity run, local adapter, fault-injection check, or benchmark was executed in M0. The Axum+SurrealDB research graph contained no Infinity packages. A production no-AI graph check remains part of implementation. [Dependency inventory](dependency-inventory.md)
 
 At M5, run with denied egress and a local fake provider and tool. Prove persistence before acknowledgement, recovery across tool boundaries, bounded backpressure, duplicate suppression, stale and unauthorized action denial, cancellation, and correct accounting. Store action identity and idempotency in Mira and define the failure behavior if either Infinity store operation fails. Keep local embedding without credentials as the starting profile. If required recovery or policy guarantees fail, defer the integration.
+
+## M5-01a local runtime probe
+
+On 2026-12-16 the [standalone test workspace](../../experiments/infinity-local/tests/local.rs) ran Infinity in a Linux ARM64 container with egress disabled, no cloud credentials, the mock provider and built-in tools disabled. It registers one synthetic tool that doubles a byte. Its single-use grant, thread binding and result receipt belong to the test host. The model supplies only arguments and a correlation ID.
+
+| Scenario | Observation |
+|---|---|
+| Exit while a tool result is pending | A child process synced one thread's metadata, messages, processed IDs and host receipt into a single JSON file and exited without shutting down the runtime. A fresh runtime reattached, accepted the saved result and continued the conversation. |
+| Redelivery with the complete snapshot | Replaying the original input ID produced one copy of the input in the model request. Redelivering the result with a new delivery ID left one result in stored history. Infinity matches results against the pending tool call. |
+| Missing processed ID | Removing only the input ID from the restored state produced **two copies of the user input** in the next model request. This simulates a partial write. It does not establish the frequency of real storage failures. |
+| Dispatch denial | Wrong thread, permission revoked after schema exposure, extra arguments, byte overflow and exhausted tool budget each returned a generic failure and left the receipt unchanged. |
+| Shutdown | The system closed the event channel while the mock model stream was pending. This covers system shutdown only. |
+
+**Decision for the spike.** Keep the adapter experimental. A complete snapshot is sufficient for this controlled recovery. The two store calls in `event_processor.rs` can leave history ahead of processed IDs. The harness checkpoints after the synthetic action and cannot protect the interval between a real effect and recording its receipt. Its JSON file is a disposable fixture for a single thread with no compaction, children or subscriptions. It has no supported upgrade path. Discard it after the run.
+
+M5-01b should commit input identity, history and the pending action together under a Mira-owned run revision before acknowledging input. Exercise both sides of the commit, lost acknowledgement and concurrent replay with the approved database fixture. Revalidate the grant before dispatch and reuse the action key for downstream idempotency. Bounded admission, cancellation during tool work, approval expiry and provider cost accounting remain open. Defer production integration until the required guarantees have evidence.
+
+### Reproduction
+
+The four published Infinity and RAP 0.2.0 packages report the reviewed revision in their archive metadata. This is a provenance signal, not a signature. The separate lockfile has SHA-256 `353b5de980464459e77243d0b9d9c3f9119ad9a93d5b49b99620114489283643`. The Linux ARM64 metadata graph has 155 registry packages, 28 custom builds and 14 proc macros. Native links include aws-lc-rs, aws-lc-sys and ring. The root workspace normal and build graph excludes Infinity and RAP. No fresh advisory, license-policy or vet run was available.
+
+Run from the repository root. Fetch in a separate retrieval environment with a dedicated Cargo home. The following example uses an empty build directory and a cache containing only public registry inputs. Do not mount credentials or a Docker socket.
+
+```sh
+image=rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
+probe="$PWD/experiments/infinity-local"
+cache=$(mktemp -d)
+docker pull --platform linux/arm64 "$image"
+CARGO_HOME="$cache" cargo fetch --locked --manifest-path "$probe/Cargo.toml" --target aarch64-unknown-linux-gnu
+docker run --rm --pull never --platform linux/arm64 --network none \
+  --cap-drop ALL --security-opt no-new-privileges --memory 5g --cpus 3 --pids-limit 384 \
+  --mount "type=bind,source=$probe,target=/source,readonly" \
+  --mount "type=bind,source=$cache/registry/cache,target=/cargo/registry/cache,readonly" \
+  --mount "type=bind,source=$cache/registry/index,target=/cargo/registry/index,readonly" \
+  --env CARGO_HOME=/cargo --env CARGO_TARGET_DIR=/tmp/target \
+  --env RUSTUP_TOOLCHAIN=1.100.0-aarch64-unknown-linux-gnu \
+  --workdir /source "$image" timeout 360 cargo test --offline --locked -j 3 --test local
+```
+
+Expect three passing tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.

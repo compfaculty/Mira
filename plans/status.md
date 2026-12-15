@@ -4,12 +4,12 @@ Updated 2026-12-16.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**Next framework task** — [M5-01](../docs/research/infinity-evaluation.md) will exercise the pinned Infinity runtime offline with a fake provider and tool. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. M5-01b will test durable input and action recovery. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
 - Database: synthetic SurrealDB and PostgreSQL fixtures passed in M0, including stale-worker denial and restore. The remote SDK smoke passed. The retained SurrealDB artifact digest was confirmed on 2026-12-04. Artifact delivery and maintenance arrangements remain open before deployment. [Patched build](../docs/research/surrealdb-patched-build.md#optimized-release-verification)
-- Infinity: preferred external dependency, subject to evaluation; no integration performed.
+- Infinity remains an experimental external dependency confined to a separate test workspace.
 - Milestone M0: research delivered and baseline gate closed. See the [baseline report](../docs/research/baseline-report.md), [dependency inventory](../docs/research/dependency-inventory.md), [Infinity report](../docs/research/infinity-report.md), and [risk register](../docs/research/risk-register.md).
 - Milestone M1: the Rust 1.100.0 workspace builds and the loopback reference app serves a static liveness endpoint. Package publication and API stability decisions remain open.
 - Milestone M2: M2-01 delivered versioned migrations and loopback item CRUD in the opt-in SurrealDB reference app. [Verification](#m2-reference-migrations-and-crud)
@@ -726,6 +726,22 @@ cargo clippy -p mira-execution --features surrealdb --all-targets --locked --off
 
 The existing private-fixture CI job runs the feature suite and explicitly selects the ignored restart tests in a separate network-disabled container. YAML parsing, Bash syntax and five simulated output checks passed. The guard rejects either missing test, both missing tests and a failing command. The previously recorded local server binary was unavailable. Live and hosted verification of this revision remain pending. Cargo audit, deny and vet were unavailable.
 
+## M5-01a isolated Infinity runtime
+
+On 2026-12-16 all three [local runtime tests](../experiments/infinity-local/tests/local.rs) passed on three consecutive runs. The complete checkpoint resumed a pending tool result. A second restoration with the processed input ID removed exposed duplicate model input. See [observations, limitations and reproduction](../docs/research/infinity-report.md#m5-01a-local-runtime-probe). No paid calls or production adapter were involved.
+
+The experiment used the pinned Linux ARM64 Rust image with networking disabled and a disposable build cache. The image omitted Clippy. The matching ARM64 component was verified against the installed Rust 1.100.0 distribution manifest and extracted inside a disposable container. Independent review prompted explicit input-count assertions and a child-process deadline.
+
+```sh
+# From the repository root
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+git diff --exit-code -- Cargo.lock
+# In the isolated experiment directory
+timeout 120 cargo test --offline --locked -j 3 --test local
+timeout 180 cargo clippy --locked --offline --tests -j 3 -- -D warnings
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -763,3 +779,4 @@ The existing private-fixture CI job runs the feature suite and explicitly select
 | 2026-12-06 | M4-01 jobs | [Durable store](#m4-01b-surrealdb-job-store-and-restart) | Lease recovery, outbox and redrive verified |
 | 2026-12-07 | M4-02 workflows | [Durable workflows](#m4-02-durable-workflows) | Restart and event deduplication verified |
 | 2026-12-16 | M4-03 worker settlement | [Regression checks](#m4-03-worker-settlement-and-restart-coverage) | Local checks passed, hosted restart verification pending |
+| 2026-12-16 | M5-01a Infinity local probe | [Offline recovery and denial tests](#m5-01a-isolated-infinity-runtime) | Complete checkpoint resumed. Partial state loss duplicated input. M5-01b next. |

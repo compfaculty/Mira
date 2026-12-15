@@ -34,3 +34,9 @@ Sources and commands are in the [baseline report](baseline-report.md), [dependen
 | ID | Severity | Exposure and evidence | Mitigation and responsible role | Status |
 |---|---|---|---|---|
 | M4-R01 | Medium | A stalled settlement could occupy a worker slot beyond lease expiry. A timed-out write may already have committed. | The worker bounds settlement by the confirmed lease and store timeout. Applications reconcile stored outcomes and reuse stable effect keys. [Regression checks](../../plans/status.md#m4-03-worker-settlement-and-restart-coverage) | Slot retention fixed locally. Ambiguous writes remain an application concern. |
+
+## Optional AI runtime
+
+| ID | Severity | Exposure and evidence | Mitigation and responsible role | Status |
+|---|---|---|---|---|
+| M5-R01 | High | A restored conversation missing its processed input ID delivered the same user input twice to the model in the [local probe](infinity-report.md#m5-01a-local-runtime-probe). Repeated execution could duplicate costs or effects. | The adapter must atomically record scoped input identity and progress, reserve actions before dispatch and reconcile ambiguous outcomes. Test storage failures and redelivery before enabling the profile. | Open, production integration deferred |

@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "mira-infinity-local"
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.100"
+
+[dev-dependencies]
+async-trait = "=0.1.92"
+infinity-agent-core = "=0.2.0"
+infinity-provider-protocol = { version = "=0.2.0", features = ["mock"] }
+rap-protocol = "=0.2.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "=1.54.1", features = ["macros", "rt", "sync", "time"] }
+
+[profile.test]
+debug = 0
