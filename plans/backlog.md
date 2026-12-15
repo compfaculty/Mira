@@ -30,7 +30,8 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M4-03 | M4 | Worker settlement and restart coverage — hosted verification pending | Stalled writes release worker slots at the earlier deadline. Both private-fixture restart tests must run and pass in CI. [Evidence](status.md#m4-03-worker-settlement-and-restart-coverage) |
 | M5-01 | M5 | [Infinity local spike](../docs/research/infinity-evaluation.md) — in progress | Verify recovery, admission limits, cancellation, permission and budget behavior before adapter work. |
 | M5-01a | M5 | Isolated runtime and restart — verified locally | [Mock model, typed tool, shutdown, denials and split-state replay](status.md#m5-01a-isolated-infinity-runtime) |
-| M5-01b | M5 | Durable input and action recovery — next | Commit scoped input identity, history and pending action together in SurrealDB. Verify restart, simultaneous duplicates, rollback, lost acknowledgement and revoked grants without a second action reservation. |
+| M5-01b | M5 | Durable input and action recovery — verified locally | [Scoped reservations, rollback, restart, competing dispatch and revoked grants](status.md#m5-01b-durable-turns) |
+| M5-01c | M5 | Connect the isolated runtime to durable turns — next | Restore a real mock-provider checkpoint from SurrealDB, reject inconsistent history and reconcile the same action receipt across restart. Bound admission and test cancellation while a tool is pending. |
 | M5-02 | M5 | Mira adapter and policy | Typed tools, approvals, budgets, cancellation |
 | M5-03 | M5 | Agent admin view and optional profiles | Authorized status/controls; no-AI graph verified |
 | M6-01 | M6 | Quality and productivity measurements | Reproducible benchmark report |

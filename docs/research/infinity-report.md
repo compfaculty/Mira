@@ -34,7 +34,7 @@ On 2026-12-16 the [standalone test workspace](../../experiments/infinity-local/t
 
 **Decision for the spike.** Keep the adapter experimental. A complete snapshot is sufficient for this controlled recovery. The two store calls in `event_processor.rs` can leave history ahead of processed IDs. The harness checkpoints after the synthetic action and cannot protect the interval between a real effect and recording its receipt. Its JSON file is a disposable fixture for a single thread with no compaction, children or subscriptions. It has no supported upgrade path. Discard it after the run.
 
-M5-01b should commit input identity, history and the pending action together under a Mira-owned run revision before acknowledging input. Exercise both sides of the commit, lost acknowledgement and concurrent replay with the approved database fixture. Revalidate the grant before dispatch and reuse the action key for downstream idempotency. Bounded admission, cancellation during tool work, approval expiry and provider cost accounting remain open. Defer production integration until the required guarantees have evidence.
+[M5-01b](../../plans/status.md#m5-01b-durable-turns) verified atomic turn storage and recovery using synthetic checkpoints against the approved database fixture. The next experiment must persist and validate the mock runtime’s actual checkpoint. Revalidate the grant before dispatch and reuse the action key for downstream idempotency. Bounded admission, cancellation during tool work, approval expiry and provider cost accounting remain open. Defer production integration until the required guarantees have evidence.
 
 ### Reproduction
 

@@ -124,7 +124,7 @@ jobs:
             --workdir /source "$RUST_IMAGE" python3 -B crates/mira/tests/acme_pebble_auth.py \
             /fixtures/pebble /fixtures/pebble-challtestsrv /fixtures/surreal
 
-      - name: Verify execution and both database restart scenarios
+      - name: Verify execution and database restart scenarios
         run: |
           test_dir="$RUNNER_TEMP/pebble-totp"
           docker run --rm --pull never --platform linux/arm64 --network none \
@@ -139,5 +139,6 @@ jobs:
               "${suite[@]}"
               "${suite[@]}" --test surreal_restart -- --ignored --test-threads=1 --format pretty --color never | tee /tmp/restarts
               grep -Fx "test live_database_restart_and_transactional_contract ... ok" /tmp/restarts
+              grep -Fx "test agent_tests::live_agent_turn_recovery ... ok" /tmp/restarts
               grep -Fx "test workflow_tests::live_workflow_checkpoints_and_waits_survive_restarts ... ok" /tmp/restarts
             '

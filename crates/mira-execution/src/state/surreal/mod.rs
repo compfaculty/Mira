@@ -1,5 +1,6 @@
 //! Durable job storage for a selected SurrealDB database over the remote SDK.
 
+pub mod agent;
 mod row;
 mod workflow;
 
@@ -285,6 +286,19 @@ where
     usize: surrealdb::opt::QueryResult<T>,
 {
     Ok(query.await?.check()?.take(index)?)
+}
+
+async fn finish<T>(tx: Tx, result: ResultInTx<T>) -> ResultInTx<T> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(error) => {
+            tx.cancel().await?;
+            Err(error)
+        }
+    }
 }
 
 async fn create(tx: &Tx, id: RecordId, fields: Object) -> ResultInTx<()> {

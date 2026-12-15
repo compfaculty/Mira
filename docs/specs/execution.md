@@ -70,6 +70,19 @@ Apply the workflow schema after the job schema. Use the same trusted, scoped Sur
 
 Recover by polling persisted state. Keep registered job versions available while existing workflows can still reach them. External effects retain the job store's at-least-once delivery semantics and require stable effect keys.
 
+## M5-01b durable turns
+
+The experimental `mira_execution::surreal::agent` module uses the existing `surrealdb` feature. Apply [0003_agent_turns](../../crates/mira-execution/migrations/0003_agent_turns.surql) with the migration identity before enabling this store. Existing job and workflow users can omit it. For rollback stop the turn workers and retain both tables together for recovery.
+
+- Bind `AgentRun` to the authenticated tenant, principal and run. The trusted host authorizes access to this scope on every operation. Each key component and input ID follows the enqueue key bounds. Use stable opaque identifiers outside model control.
+- Check `get` before processing a redelivery. Compare the input bytes to the retained payload before returning any prior outcome. Concurrent callers can both start a model request. Only the committed reservation can lead to a dispatch. Provider admission and billing remain separate concerns.
+- `reserve` commits the run head and a single immutable input, versioned tool, arguments and history checkpoint before acknowledgement. History must include the host's versioned restore data and processed IDs. The store treats those bytes as opaque. Input, nonempty history and arguments together fit in 1 MiB. Retain only necessary data. Replaying the identical turn returns the existing reservation, including after later revisions. A changed turn for the same key conflicts.
+- `latest` restores a known run. Revisions start at one and advance by one after completion or revocation. Only one action is allowed per turn. A pending or dispatched action blocks advancement.
+- `dispatch` evaluates a trusted synchronous policy against the stored action and scope. Check the current grant, tool version and decoded arguments. A committed denial revokes the turn permanently. Only the winning allowed transaction returns the action. Recheck external permissions at the effect boundary because grants can change after the callback.
+- A dispatched turn indicates permission to attempt the action. It does not establish delivery. After an ambiguous commit or crash, reconcile with the destination using the same store, tenant, principal, run and input identity. Never infer that a missing acknowledgement permits a repeat. If the outcome is unknown the run stays blocked. `complete` records a trusted receipt of at most 1 MiB and rejects changed receipts.
+
+No automatic model execution, external side effects or Infinity dependencies are introduced by this store. A complete end-to-end adapter must still validate its checkpoint format and integrate cost and cancellation controls.
+
 ## Agent runtime
 
 Infinity handles its supported runtime responsibilities through a dedicated optional adapter. Mira owns public run contracts, tool registration and security policies. Define agent identity, parent run, principal delegation, model/provider profile, input/output schema, permissions, deadlines, budget and event stream. Use fake providers by default in tests. Persist enough metadata for debugging without storing unbounded sensitive prompt history.

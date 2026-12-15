@@ -1,4 +1,6 @@
-use super::{Definition, ResultInTx, SurrealJobStore, Tx, TxError, create, enqueue_job, fetch};
+use super::{
+    Definition, ResultInTx, SurrealJobStore, Tx, TxError, create, enqueue_job, fetch, finish,
+};
 use crate::workflow::{
     MAX_WORKFLOW_STEPS, WorkflowCheckpoint, WorkflowDefinition, WorkflowId, WorkflowSignal,
     WorkflowState, WorkflowStatus, WorkflowStep,
@@ -106,19 +108,6 @@ impl SurrealWorkflowStore {
                 finish(tx, result).await
             })
             .await
-    }
-}
-
-async fn finish<T>(tx: Tx, result: ResultInTx<T>) -> ResultInTx<T> {
-    match result {
-        Ok(value) => {
-            tx.commit().await?;
-            Ok(value)
-        }
-        Err(error) => {
-            tx.cancel().await?;
-            Err(error)
-        }
     }
 }
 

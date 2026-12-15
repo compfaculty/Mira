@@ -4,7 +4,7 @@ Updated 2026-12-16.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. M5-01b will test durable input and action recovery. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. M5-01c will connect the runtime probe to it. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -742,6 +742,26 @@ timeout 120 cargo test --offline --locked -j 3 --test local
 timeout 180 cargo clippy --locked --offline --tests -j 3 -- -D warnings
 ```
 
+## M5-01b durable turns
+
+On 2026-12-16 the [turn store](../docs/specs/execution.md#m5-01b-durable-turns) passed the [live recovery test](../crates/mira-execution/tests/surreal_restart/agent.rs) three consecutive times and again with both existing restart fixtures. Each run applied the new schema twice, forced a rollback after the head write and killed the database four times. Two sessions competed on the same input, the same dispatch and different inputs at the same revision. Cross-scope reads and dispatches failed to access the original turn. Revocation survived restart. Replaying a committed reservation or receipt after discarding the original outcome returned the existing result.
+
+The approved server digest matched ADR 0004. The live suite ran on Linux ARM64 with networking disabled, the pinned Rust image and a private SurrealDB 4.0.1 binary. All three fixtures passed in 4.96 seconds. Hosted CI has not been run. The test uses synthetic opaque history and simulates a lost acknowledgement by replaying after commit. Actual Infinity checkpoint integration remains open. Independent review highlighted the need for live policy checks at the destination and competing revisions in the test.
+
+Local Rust 1.100.0 checks passed. The default workspace passed 56 tests with one shutdown fixture ignored. The execution feature suite passed 20 tests with three live tests selected separately. Documentation tests had zero cases. The dependency lockfile is unchanged. Audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo clippy -p mira-execution --all-targets --features surrealdb --locked --offline -j 2 -- -D warnings
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --features mira-execution/surrealdb --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+git diff --exit-code -- Cargo.lock
+# In the isolated container with MIRA_EXECUTION_SURREAL_BINARY set
+timeout 300 cargo test --locked --offline -j 3 -p mira-execution --features surrealdb --test surreal_restart -- --ignored --test-threads=1
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -780,3 +800,4 @@ timeout 180 cargo clippy --locked --offline --tests -j 3 -- -D warnings
 | 2026-12-07 | M4-02 workflows | [Durable workflows](#m4-02-durable-workflows) | Restart and event deduplication verified |
 | 2026-12-16 | M4-03 worker settlement | [Regression checks](#m4-03-worker-settlement-and-restart-coverage) | Local checks passed, hosted restart verification pending |
 | 2026-12-16 | M5-01a Infinity local probe | [Offline recovery and denial tests](#m5-01a-isolated-infinity-runtime) | Complete checkpoint resumed. Partial state loss duplicated input. M5-01b next. |
+| 2026-12-16 | M5-01b durable turns | [Database recovery](#m5-01b-durable-turns) | Storage verified. Connect the offline runtime in M5-01c. |

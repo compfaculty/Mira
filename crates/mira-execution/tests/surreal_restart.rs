@@ -1,5 +1,7 @@
 #![cfg(feature = "surrealdb")]
 
+#[path = "surreal_restart/agent.rs"]
+mod agent_tests;
 #[path = "surreal_restart/workflow.rs"]
 mod workflow_tests;
 
