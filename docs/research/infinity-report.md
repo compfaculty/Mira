@@ -48,11 +48,26 @@ The successful case uses three hard database restarts with synchronous SurrealKV
 2. After the effect and before acknowledgement, recovery refuses a second dispatch. An incorrect receipt leaves the turn dispatched. The host looks up the original result and validates it before committing completion.
 3. After completion, repeating the receipt returns the existing record. A new Infinity runtime restores the pending call and consumes the result. Replaying the input and result leaves one copy of each.
 
-The probe rejects missing IDs, altered arguments, a different scope, unsupported versions, duplicate messages, malformed history and inconsistent results. It covers a controlled runtime shutdown and hard database restarts. The synthetic destination shares the database. This does not establish recovery from an independent service outage, interrupt an already executing effect or bound every internal Infinity queue. The JSON format is test-only. Discard the fixture after each run. Provider cost reservation and approval expiry remain open before adapter adoption.
+The probe rejects missing IDs, altered arguments, a different scope, unsupported versions, duplicate messages, malformed history and inconsistent results. It covers a controlled runtime shutdown and hard database restarts. The synthetic destination shares the database. This does not establish recovery from an independent service outage, interrupt an already executing effect or bound every internal Infinity queue. The JSON format is test-only. Discard the fixture after each run. The durable fixture does not persist provider reservations or approvals.
+
+## M5-01d provider budgets and approvals
+
+The [budget probe](../../experiments/infinity-local/tests/local/policy.rs) wraps the pinned mock completion model. Infinity 0.2.0 can emit an asynchronous tool action before the final usage report. The wrapper therefore holds up to 16 text or tool chunks for at most two seconds. It releases the response to Infinity only after checking final usage. This deliberately delays streaming in the experiment.
+
+- **Before dispatch**, the host sets an output ceiling of at most 128 tokens. It checks the 8,192-token context, eight-round limit and remaining token and credit balances. One synthetic input token equals one serialized request byte. Output uses UTF-8 text bytes or serialized tool-call bytes. Input costs one test credit per token and output costs two. These numbers describe the fixture only.
+- **While pending**, one reservation covers all input and the maximum allowed output. A concurrent request cannot bypass that hold. Missing, malformed, inconsistent or excessive usage, cancellation and incomplete streams leave the entire amount reserved. The next call is denied. Never retry an unresolved provider invocation automatically.
+- **After settlement**, only unused output capacity is returned. Repeating the same report for the host-assigned round has no additional effect. Conflicting or unknown reports fail.
+- **Before a tool effect**, the [approval probe](../../experiments/infinity-local/tests/local/policy/approval.rs) checks a host-issued decision against tenant, principal, thread, tool, version, typed argument and nonce. Expiry is exclusive. Atomic consumption precedes the underlying tool's live permission check. The test drains the queue after the first call, then attempts a replay with a different provider ID. No second invocation reaches the queue.
+
+### Decision and remaining limits
+
+The local spike demonstrates a usable interception point for a bounded, single-thread mock run. Continue with a provider-neutral policy layer in M5-02. Keep Infinity optional. The probes use separate fixtures for restart recovery and in-memory policy. A process restart loses the budget ledger and consumed nonce. The controlled mock cannot establish real provider prices, token estimates, streaming behavior or cancellation of a remote effect.
+
+Before production use, persist scoped reservation and approval identities, reconcile ambiguous charges against trusted provider evidence, and atomically bind approval consumption to the pending action. If usage is unavailable, keep the run blocked pending reconciliation. Never recreate a spent approval from model history. Owner approval and the dependency gates still apply.
 
 ### Reproduction
 
-The four published Infinity and RAP 0.2.0 packages report the reviewed revision in their archive metadata. This is a provenance signal, not a signature. The experiment lockfile SHA-256 is `d35fa462a0655f994bec16daf389faf466607bab404de46b88787faeb0cb6bf5`. All added pins match the root lockfile. On Linux ARM64 the default probe has 155 registry packages, 28 custom builds and 14 proc macros. With `durable` it has 310 registry packages, 42 custom builds and 21 proc macros. Native links include aws-lc-rs, aws-lc-sys and ring. The root workspace normal and build graph excludes Infinity and RAP. No fresh advisory, license-policy or vet run was available.
+The four published Infinity and RAP 0.2.0 packages report the reviewed revision in their archive metadata. This is a provenance signal, not a signature. The experiment lockfile SHA-256 is `1ee19d379f6dfe0d7f00fb755728289fcea90bf8c54e35bcd560ab462eb74609`. M5-01d makes the existing `futures-util 0.3.34` pin a direct test dependency to read the mock stream. No registry package changed. On Linux ARM64 the default probe has 155 registry packages, 28 custom builds and 14 proc macros. With `durable` it has 310 registry packages, 42 custom builds and 21 proc macros. Native links include aws-lc-rs, aws-lc-sys and ring. The root workspace normal and build graph excludes Infinity and RAP. No fresh advisory, license-policy or vet run was available.
 
 Run from the repository root. Fetch in a separate retrieval environment with a dedicated Cargo home. The following example uses an empty build directory and a cache containing only public registry inputs. Do not mount credentials or a Docker socket.
 
@@ -74,9 +89,9 @@ docker run --rm --pull never --platform linux/arm64 --network none \
   --workdir /source/experiments/infinity-local "$image" timeout 360 cargo test --offline --locked -j 3 --test local
 ```
 
-Expect three passing tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
+Expect 12 passing tests, including nine policy tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
 
-For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect four passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
+For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 13 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
 
 ```sh
 timeout 360 bash -ec '

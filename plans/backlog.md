@@ -28,12 +28,12 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M4-01 | M4 | Durable job contract — done | M4-01a delivers the contract and worker. M4-01b verifies fenced recovery, outbox deduplication, and transactional redrive against a restarted SurrealDB server. [Contract](status.md#m4-01a-job-contract-and-worker) · [Database verification](status.md#m4-01b-surrealdb-job-store-and-restart) |
 | M4-02 | M4 | Minimal workflow — done | Versioned job steps and named event waits recover from persisted cursors and receipts across SurrealDB restarts. [Evidence](status.md#m4-02-durable-workflows) |
 | M4-03 | M4 | Worker settlement and restart coverage — hosted verification pending | Stalled writes release worker slots at the earlier deadline. Both private-fixture restart tests must run and pass in CI. [Evidence](status.md#m4-03-worker-settlement-and-restart-coverage) |
-| M5-01 | M5 | [Infinity local spike](../docs/research/infinity-evaluation.md) — in progress | Verify recovery, admission limits, cancellation, permission and budget behavior before adapter work. |
+| M5-01 | M5 | [Infinity local spike](../docs/research/infinity-evaluation.md) — verified locally | [Local evidence and adoption limits](../docs/research/infinity-report.md#decision-and-remaining-limits). Production integration requires owner approval. |
 | M5-01a | M5 | Isolated runtime and restart — verified locally | [Mock model, typed tool, shutdown, denials and split-state replay](status.md#m5-01a-isolated-infinity-runtime) |
 | M5-01b | M5 | Durable input and action recovery — verified locally | [Scoped reservations, rollback, restart, competing dispatch and revoked grants](status.md#m5-01b-durable-turns) |
 | M5-01c | M5 | Connect the isolated runtime to durable turns — verified locally | [Real checkpoint validation, admission, pending cancellation and receipt recovery](status.md#m5-01c-durable-infinity-checkpoint) |
-| M5-01d | M5 | Provider budget and approval checks — next | Use the isolated fake provider to test pre-dispatch reservation, missing usage, duplicate settlement and expired or replayed approvals. Denials must prevent the associated call. |
-| M5-02 | M5 | Mira adapter and policy | Typed tools, approvals, budgets, cancellation |
+| M5-01d | M5 | Provider budget and approval checks — verified locally | [Mock provider reservations, usage settlement, denial and approval replay](status.md#m5-01d-provider-budgets-and-approvals). |
+| M5-02 | M5 | Mira adapter and policy — next | Begin with durable, provider-neutral budget reservations and single-use approvals. Verify ambiguous settlement and concurrent replay across restarts. Integrate typed tools and cancellation. |
 | M5-03 | M5 | Agent admin view and optional profiles | Authorized status/controls; no-AI graph verified |
 | M6-01 | M6 | Quality and productivity measurements | Reproducible benchmark report |
 | M6-02 | M6 | Preview release review | Docs, risks, migration and security checks |

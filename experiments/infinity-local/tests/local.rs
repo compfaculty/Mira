@@ -8,6 +8,9 @@ mod durable;
 #[path = "../../../crates/mira-execution/tests/support/server.rs"]
 mod server;
 
+#[path = "local/policy.rs"]
+mod policy;
+
 use async_trait::async_trait;
 use infinity_agent_core::{
     message::{InfinityMessage, InputMessage, InputMessageContent},
@@ -99,6 +102,10 @@ impl Tool<ChannelSender> for Double {
 
 fn model() -> (StaticModel, MockModelController) {
     let (model, control) = mock_model();
+    (static_model(model), control)
+}
+
+fn static_model(model: impl infinity_provider_protocol::CompletionModel + 'static) -> StaticModel {
     let entry = ModelEntry {
         model_id: "offline".into(),
         display_name: "Offline".into(),
@@ -107,7 +114,7 @@ fn model() -> (StaticModel, MockModelController) {
         supports_image_input: false,
     };
     let provider = SingleModelProvider::new(entry.clone(), model);
-    (StaticModel::from_entry(Arc::new(provider), &entry), control)
+    StaticModel::from_entry(Arc::new(provider), &entry)
 }
 
 async fn finish(thread: &mut ThreadHandle) {

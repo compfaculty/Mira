@@ -1609,6 +1609,7 @@ name = "mira-infinity-local"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "infinity-agent-core",
  "infinity-provider-protocol",
  "mira-execution",

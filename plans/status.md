@@ -4,7 +4,7 @@ Updated 2026-12-16.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. Provider budgets and approval enforcement are next. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. M5-02 starts with durable budget and approval state. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -788,6 +788,30 @@ timeout 360 cargo test --locked --offline -j 3 --features durable --test local
 timeout 360 cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
 ```
 
+## M5-01d provider budgets and approvals
+
+On 2026-12-16 all nine focused [policy tests](../docs/research/infinity-report.md#m5-01d-provider-budgets-and-approvals) passed in the isolated Linux ARM64 fixture. The default probe passed 12 tests. The durable profile passed 13 and its live SurrealDB restart test passed separately. Both profiles passed Clippy. The mock used synthetic token counts and prices with no external provider calls.
+
+Independent review prompted a test with actual output exceeding the requested cap and a matching usage report. The tests check the exact retained reservation after invalid reporting, stream interruption or cancellation. The mock provider receives no request after admission denial. Expired, modified and replayed tool requests leave the dispatch queue empty. These checks are process-local. Durable enforcement remains M5-02 work.
+
+The root workspace passed 56 tests with one shutdown fixture ignored. The root manifest and lockfile are unchanged. Infinity and RAP remain absent from the normal and build graph. The experiment lockfile adds one direct edge to the existing futures-util pin. Registry entries and the Linux ARM64 package counts are unchanged. Cargo audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo test --workspace --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+git diff --exit-code -- Cargo.toml Cargo.lock
+# Isolated experiment directory
+timeout 180 cargo clippy --locked --offline --tests -j 3 -- -D warnings
+timeout 300 cargo test --locked --offline -j 3 --test local policy
+timeout 300 cargo test --locked --offline -j 3 --test local
+timeout 180 cargo clippy --locked --offline --tests --features durable -j 3 -- -D warnings
+timeout 360 cargo test --locked --offline -j 3 --features durable --test local
+timeout 360 cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -828,3 +852,4 @@ timeout 360 cargo test --locked --offline -j 3 --features durable --test local -
 | 2026-12-16 | M5-01a Infinity local probe | [Offline recovery and denial tests](#m5-01a-isolated-infinity-runtime) | Complete checkpoint resumed. Partial state loss duplicated input. M5-01b next. |
 | 2026-12-16 | M5-01b durable turns | [Database recovery](#m5-01b-durable-turns) | Storage verified. Connect the offline runtime in M5-01c. |
 | 2026-12-16 | M5-01c durable Infinity checkpoint | [Recovery and cancellation](#m5-01c-durable-infinity-checkpoint) | Pending action and receipt recovered. M5-01d next. |
+| 2026-12-16 | M5-01d provider budgets and approvals | [Policy verification](#m5-01d-provider-budgets-and-approvals) | Local spike verified. Persist policy state in M5-02. |
