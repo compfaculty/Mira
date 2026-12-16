@@ -190,3 +190,6 @@ async fn live_agent_turn_recovery() {
     assert!(store.latest(&run).await.unwrap().unwrap().turn == winner);
     assert!(other.get(&run, &loser.input_key).await.unwrap().is_none());
 }
+
+#[path = "policy.rs"]
+mod policy;

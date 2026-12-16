@@ -140,5 +140,6 @@ jobs:
               "${suite[@]}" --test surreal_restart -- --ignored --test-threads=1 --format pretty --color never | tee /tmp/restarts
               grep -Fx "test live_database_restart_and_transactional_contract ... ok" /tmp/restarts
               grep -Fx "test agent_tests::live_agent_turn_recovery ... ok" /tmp/restarts
+              grep -Fx "test agent_tests::policy::live_policy_recovery ... ok" /tmp/restarts
               grep -Fx "test workflow_tests::live_workflow_checkpoints_and_waits_survive_restarts ... ok" /tmp/restarts
             '

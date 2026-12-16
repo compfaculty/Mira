@@ -4,7 +4,7 @@ Updated 2026-12-16.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. M5-02 starts with durable budget and approval state. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. Typed tools and cancellation are next. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -812,6 +812,28 @@ timeout 360 cargo test --locked --offline -j 3 --features durable --test local
 timeout 360 cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
 ```
 
+## M5-02 durable policy
+
+On 2026-12-16 the [execution policy store](../docs/specs/execution.md#m5-02-durable-policy) passed the [live policy test](../crates/mira-execution/tests/surreal_restart/policy.rs) with four hard database restarts in an offline Linux ARM64 container. The server digest matched ADR 0004. Two workers competed for admission, settlement and dispatch. Injected write failures rolled back both the initial debit and the later refund. Replays after simulated acknowledgement loss preserved the balance and spent nonce. Scope, argument, version, expiry, permission and limit checks rejected invalid requests.
+
+Independent review identified an exhaustive enum compatibility issue. Both pending modes now share the existing public state. The store enforces the mode internally. The race test accepts either guard rejecting the losing dispatch and requires exactly one winner. The trusted host still supplies authenticated approvals and verified charges. Typed tools, cancellation and optional runtime integration remain open.
+
+The workspace passed 56 tests with one separate shutdown fixture ignored. The execution feature suite passed 21 tests and all four live tests passed separately. Formatting, Clippy and doc checks passed. No Infinity or RAP appeared in the workspace normal or build graph. Cargo.lock was unchanged. Cargo audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2 admission_requires_positive_bounds_and_checked_token_sum
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --features mira-execution/surrealdb --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy -p mira-execution --all-targets --features surrealdb --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+git diff --exit-code -- Cargo.lock
+# Network-isolated container with MIRA_EXECUTION_SURREAL_BINARY set
+timeout 300 cargo test --locked --offline -j 3 -p mira-execution --features surrealdb --test surreal_restart -- --ignored --test-threads=1
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -853,3 +875,4 @@ timeout 360 cargo test --locked --offline -j 3 --features durable --test local -
 | 2026-12-16 | M5-01b durable turns | [Database recovery](#m5-01b-durable-turns) | Storage verified. Connect the offline runtime in M5-01c. |
 | 2026-12-16 | M5-01c durable Infinity checkpoint | [Recovery and cancellation](#m5-01c-durable-infinity-checkpoint) | Pending action and receipt recovered. M5-01d next. |
 | 2026-12-16 | M5-01d provider budgets and approvals | [Policy verification](#m5-01d-provider-budgets-and-approvals) | Local spike verified. Persist policy state in M5-02. |
+| 2026-12-16 | M5-02 durable policy | [Store verification](#m5-02-durable-policy) | Local recovery verified. Integrate typed tools and cancellation next. |

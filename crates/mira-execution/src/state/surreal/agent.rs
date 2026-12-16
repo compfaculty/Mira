@@ -1,6 +1,9 @@
 //! Durable single-action turns for a trusted runtime. No provider types or model execution.
 //! Bind scope and principal from authenticated host state before calling the store.
 
+mod policy;
+pub use policy::*;
+
 use super::{ResultInTx, SurrealJobStore, Tx, TxError, create, fetch, finish};
 use crate::{Deduplication, EnqueueKey, JobError, JobKey, JobName, MAX_PAYLOAD_BYTES};
 use std::time::Duration;
@@ -13,6 +16,7 @@ use surrealdb::{
 pub const AGENT_SCHEMA_V1: &str = include_str!("../../../migrations/0003_agent_turns.surql");
 
 /// Tenant, principal and run are separate record key components, never concatenated.
+#[derive(PartialEq, Eq)]
 pub struct AgentRun {
     tenant: EnqueueKey,
     principal: EnqueueKey,
@@ -79,6 +83,7 @@ impl AgentTurn {
 
 #[derive(PartialEq, Eq)]
 pub enum ActionState {
+    /// Includes turns waiting for a human decision.
     Pending,
     /// Dispatch committed. Reconcile with the destination before recording a result.
     Dispatched,
@@ -109,11 +114,29 @@ impl SurrealTurnStore {
         run: &AgentRun,
         turn: &AgentTurn,
     ) -> Result<Deduplication<()>, JobError> {
+        self.reserve_turn(run, turn, false).await
+    }
+
+    /// Only dispatch_approved can release this immutable turn.
+    pub async fn reserve_for_approval(
+        &self,
+        run: &AgentRun,
+        turn: &AgentTurn,
+    ) -> Result<Deduplication<()>, JobError> {
+        self.reserve_turn(run, turn, true).await
+    }
+
+    async fn reserve_turn(
+        &self,
+        run: &AgentRun,
+        turn: &AgentTurn,
+        approval: bool,
+    ) -> Result<Deduplication<()>, JobError> {
         turn.validate()?;
         self.storage
             .retry(|| async {
                 let tx = self.storage.db.clone().begin().await?;
-                let result = reserve(&tx, run, turn).await;
+                let result = reserve(&tx, run, turn, approval).await;
                 finish(tx, result).await
             })
             .await
@@ -161,8 +184,10 @@ impl SurrealTurnStore {
             .retry(|| async {
                 let tx = self.storage.db.clone().begin().await?;
                 let result = async {
-                    let stored = read(&tx, run, key).await?.ok_or(JobError::NotFound)?;
-                    if stored.state != ActionState::Pending {
+                    let (stored, requires_approval) = read_with_mode(&tx, run, key)
+                        .await?
+                        .ok_or(JobError::NotFound)?;
+                    if requires_approval || stored.state != ActionState::Pending {
                         return Err(JobError::InvalidState.into());
                     }
                     let allow = permitted(run, &stored.turn);
@@ -237,6 +262,17 @@ struct Row {
 }
 
 async fn read(tx: &Tx, run: &AgentRun, key: &EnqueueKey) -> ResultInTx<Option<StoredTurn>> {
+    Ok(read_with_mode(tx, run, key)
+        .await?
+        .map(|(stored, _)| stored))
+}
+
+// Preserve the public lifecycle while enforcing the pending dispatch mode.
+async fn read_with_mode(
+    tx: &Tx,
+    run: &AgentRun,
+    key: &EnqueueKey,
+) -> ResultInTx<Option<(StoredTurn, bool)>> {
     let row: Option<Row> = fetch(
         tx.query(
             "SELECT revision, payload, history, tool_name, tool_version, arguments,
@@ -259,7 +295,7 @@ async fn read(tx: &Tx, run: &AgentRun, key: &EnqueueKey) -> ResultInTx<Option<St
     };
     turn.validate()?;
     let state = match (row.phase.as_str(), row.receipt) {
-        ("pending", None) => ActionState::Pending,
+        ("awaiting_approval" | "pending", None) => ActionState::Pending,
         ("revoked", None) => ActionState::Revoked,
         ("dispatched", None) => ActionState::Dispatched,
         ("completed", Some(bytes)) if bytes.len() <= MAX_PAYLOAD_BYTES => {
@@ -267,7 +303,10 @@ async fn read(tx: &Tx, run: &AgentRun, key: &EnqueueKey) -> ResultInTx<Option<St
         }
         _ => return Err(JobError::StoreUnavailable.into()),
     };
-    Ok(Some(StoredTurn { turn, state }))
+    Ok(Some((
+        StoredTurn { turn, state },
+        row.phase == "awaiting_approval",
+    )))
 }
 
 #[derive(SurrealValue)]
@@ -294,9 +333,15 @@ async fn latest(tx: &Tx, run: &AgentRun) -> ResultInTx<Option<StoredTurn>> {
     Ok(Some(stored))
 }
 
-async fn reserve(tx: &Tx, run: &AgentRun, turn: &AgentTurn) -> ResultInTx<Deduplication<()>> {
-    if let Some(existing) = read(tx, run, &turn.input_key).await? {
-        return if existing.turn == *turn {
+async fn reserve(
+    tx: &Tx,
+    run: &AgentRun,
+    turn: &AgentTurn,
+    approval: bool,
+) -> ResultInTx<Deduplication<()>> {
+    if let Some((existing, requires_approval)) = read_with_mode(tx, run, &turn.input_key).await? {
+        let same_mode = existing.state != ActionState::Pending || approval == requires_approval;
+        return if same_mode && existing.turn == *turn {
             Ok(Deduplication::Existing(()))
         } else {
             Err(JobError::IdempotencyConflict.into())
@@ -353,7 +398,7 @@ async fn reserve(tx: &Tx, run: &AgentRun, turn: &AgentTurn) -> ResultInTx<Dedupl
             tool_name: turn.tool.name().as_str(),
             tool_version: turn.tool.version(),
             arguments: Bytes::from(turn.arguments.clone()),
-            phase: "pending",
+            phase: if approval { "awaiting_approval" } else { "pending" },
         },
     )
     .await?;

@@ -83,6 +83,24 @@ The experimental `mira_execution::surreal::agent` module uses the existing `surr
 
 No automatic model execution, external side effects or Infinity dependencies are introduced by this store. A complete end-to-end adapter must still validate its checkpoint format and integrate cost and cancellation controls.
 
+## M5-02 durable policy
+
+Apply [0004_agent_policy](../../crates/mira-execution/migrations/0004_agent_policy.surql) after 0003 with the migration identity. It extends the turn phase constraint and adds three private tables. Existing pending turns retain ordinary dispatch semantics. Drain or reconcile them before changing policy. Stop policy workers for rollback. Retain and restore the head, turn, budget, call and consumption tables together. Older workers cannot process turns awaiting approval.
+
+### Provider admission
+
+The host authenticates and authorizes the tenant, principal and run on every operation. Use a stable host-generated call key per logical request. Preserve the request mapping, versioned provider profile and independent usage evidence for reconciliation. The store retains counts and profile identity only. The first successful reservation fixes the run's token, integer credit and call limits across all profiles.
+
+1. Before sending a request, call `reserve_call` with exact input tokens, the enforced output cap and a conservative maximum price in host-defined credits. All three must be positive and the token sum must fit in a `u32`. Only `Inserted` permits one send. Identical retries return `Existing` even after settlement. Changed terms conflict.
+2. A pending call holds the full amount and blocks other calls. Check `remaining` after a restart or timeout. Cancellation, missing metadata and ambiguous delivery leave the hold intact. Never resend on the strength of an unknown result.
+3. Call `settle_call` only after verifying the provider receipt against the request, actual output and pricing profile. The store requires equal input counts and positive output and charges within the reservation. It refunds unused tokens and credits once. Each admission permanently spends one call. Repeated identical usage returns `Existing`. Conflicting settlement fails. If the host cannot establish usage, the run stays blocked.
+
+### Tool approval
+
+Decide whether approval is required before reservation. Use `reserve_for_approval` for consequential actions. Both reservation modes read as `Pending`, but ordinary `dispatch` cannot release a protected turn. The trusted host supplies an authenticated human decision to `dispatch_approved`. Bind the original scope, immutable turn including versioned tool and exact arguments, run-scoped nonce and absolute expiry outside model control. Never reconstruct a decision from the current request alone.
+
+The store checks the live permission callback independently. Denial revokes the turn. A successful transaction consumes the nonce and marks dispatch together, checking server time strictly before expiry at the guarded update. Only the winner receives the action. Recheck permissions and any execution deadline at the destination. Reconcile a lost acknowledgement as for ordinary dispatch. The store provides no human authentication, model transport, child budget allocation or automatic recovery of missing usage.
+
 ## Agent runtime
 
 Infinity handles its supported runtime responsibilities through a dedicated optional adapter. Mira owns public run contracts, tool registration and security policies. Define agent identity, parent run, principal delegation, model/provider profile, input/output schema, permissions, deadlines, budget and event stream. Use fake providers by default in tests. Persist enough metadata for debugging without storing unbounded sensitive prompt history.
