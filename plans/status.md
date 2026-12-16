@@ -4,7 +4,7 @@ Updated 2026-12-16.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. [Settled response recovery](#m5-02-settled-response-recovery) rebuilt a missing checkpoint without a provider request. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. [Settled response recovery](#m5-02-settled-response-recovery) rebuilt a missing checkpoint without a provider request. [Provider reconciliation](#m5-02-provider-reconciliation) recovered a response lost before settlement. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -919,6 +919,31 @@ timeout 240 cargo clippy --locked --offline -j 3 --tests --features durable -- -
 timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
 ```
 
+## M5-02 provider reconciliation
+
+On 2026-12-16 a [lost stream](../docs/research/infinity-report.md#m5-02-provider-reconciliation) left a pending hold after restart despite a separately committed final receipt. The new [reconciliation operation](../docs/specs/execution.md#reconciliation-before-settlement) resolved the charge and retained the validated result without issuing another generation. Missing final evidence leaves the hold intact. [Framework checks](../crates/mira-execution/tests/surreal_restart/reconciliation.rs) covered competing reconcilers, a conflicting normal settlement, invalid receipts, unavailable evidence, cancellation and timeout. Independent review prompted a separate receipt database with a viewer account and bounded fields.
+
+Verification used a clean archive of `a2a5fae` with only the M5-02 code and tests overlaid to exclude parallel CLI, dependency, CI and reference-app changes. The workspace passed 56 tests with one separate shutdown fixture ignored. Execution passed 22 feature tests and four live restart tests. The isolated experiment passed 12 default tests, 16 durable tests and the separate live recovery test. Formatting, Clippy and doc checks passed. The normal and build graph excluded Infinity and RAP. No migration or dependency changes were needed for reconciliation. Cargo audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --features mira-execution/surrealdb --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy -p mira-execution --all-targets --features surrealdb --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+# Network-disabled Linux ARM64 fixture with MIRA_EXECUTION_SURREAL_BINARY set
+timeout 300 cargo test --locked --offline -j 3 -p mira-execution --features surrealdb --test surreal_restart -- --ignored --test-threads=1
+cd experiments/infinity-local
+timeout 360 cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+timeout 300 cargo test --locked --offline -j 3 --test local
+timeout 300 cargo test --locked --offline -j 3 --features durable --test local
+timeout 240 cargo clippy --locked --offline -j 3 --tests --features durable -- -D warnings
+timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -964,3 +989,4 @@ timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
 | 2026-12-16 | M5-02 typed tools and cancellation | [Runtime verification](#m5-02-typed-tools-and-cancellation) | Local checks passed. Production Infinity integration remains deferred. |
 | 2026-12-16 | M5-02 restored provider accounting | [Recovery evidence](#m5-02-restored-provider-accounting) | Three rounds shared one budget. Cover response loss after settlement next. |
 | 2026-12-16 | M5-02 settled response recovery | [Recovery evidence](#m5-02-settled-response-recovery) | Missing tool checkpoint rebuilt locally. Ambiguous pre-settlement outcomes remain open. |
+| 2026-12-16 | M5-02 provider reconciliation | [Lost stream verification](#m5-02-provider-reconciliation) | Recovered an independently recorded response. Inconclusive evidence keeps the hold. |

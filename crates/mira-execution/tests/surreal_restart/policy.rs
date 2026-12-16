@@ -247,6 +247,7 @@ async fn live_policy_recovery() {
     );
     drop(store);
     responses(&mut server).await;
+    reconciliation::exercise(&server).await;
     approvals(&mut server, &run).await;
     runtime_tests::exercise(&connect(&server).await).await;
 }
@@ -481,3 +482,6 @@ async fn responses(server: &mut Server) {
     assert!(left.pending.is_none());
     assert_eq!((left.tokens, left.credits, left.calls), (10, 7, 1));
 }
+
+#[path = "reconciliation.rs"]
+mod reconciliation;

@@ -97,16 +97,25 @@ impl Server {
     }
 
     pub(crate) async fn runtime(&self) -> Surreal<Client> {
+        self.database_session(NS, "worker", WORKER_PASSWORD).await
+    }
+
+    pub(crate) async fn database_session(
+        &self,
+        database: &str,
+        user: &str,
+        password: &str,
+    ) -> Surreal<Client> {
         let db = Surreal::new::<Ws>(self.address.as_str()).await.unwrap();
         db.signin(Database {
             namespace: NS.into(),
-            database: NS.into(),
-            username: "worker".into(),
-            password: WORKER_PASSWORD.into(),
+            database: database.into(),
+            username: user.into(),
+            password: password.into(),
         })
         .await
         .unwrap();
-        db.use_ns(NS).use_db(NS).await.unwrap();
+        db.use_ns(NS).use_db(database).await.unwrap();
         db
     }
 }

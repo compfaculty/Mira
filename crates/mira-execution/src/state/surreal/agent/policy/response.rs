@@ -5,6 +5,26 @@ use super::*;
 pub const AGENT_RESPONSE_SCHEMA_V1: &str =
     include_str!("../../../../../migrations/0005_agent_responses.surql");
 
+/// A complete final receipt authenticated and validated by the host adapter.
+/// Preserve the source identity, normalized binding and original call terms.
+pub struct ProviderReceipt {
+    pub run: AgentRun,
+    pub request: ProviderCall,
+    pub binding: Vec<u8>,
+    pub usage: Usage,
+    pub response: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reconciliation {
+    /// No conclusive evidence. Do not release the hold or issue another request.
+    Unresolved,
+    /// This invocation committed the receipt.
+    Settled,
+    /// Another invocation already committed the response.
+    AlreadySettled,
+}
+
 /// Opaque provider data. Never deserialize it as a grant or a dispatch receipt.
 pub struct SettledResponse {
     pub usage: Usage,
@@ -50,7 +70,91 @@ async fn retained(tx: &Tx, id: RecordId, binding: &[u8]) -> ResultInTx<Vec<u8>> 
     Ok(row.response.to_vec())
 }
 
+// Read the scoped pending profile before any external I/O. A settled call
+// must have a retained response, even when its acknowledgement was lost.
+async fn pending_profile(
+    tx: &Tx,
+    run: &AgentRun,
+    key: &EnqueueKey,
+) -> ResultInTx<Option<EnqueueKey>> {
+    let old = call(tx, &run.policy_id("mira_agent_call", Some(key)))
+        .await?
+        .ok_or(JobError::NotFound)?;
+    let binding = old.binding().ok_or(JobError::InvalidState)?;
+    validate_binding(binding)?;
+    match (old.output_tokens, old.charged) {
+        (Some(_), Some(_)) => {
+            retained(tx, run.policy_id("mira_agent_response", Some(key)), binding).await?;
+            Ok(None)
+        }
+        (None, None) => {
+            let account = budget(tx, &run.policy_id("mira_agent_budget", None))
+                .await?
+                .ok_or(JobError::InvalidState)?;
+            if account.pending.as_deref() != Some(key.as_str()) {
+                return Err(JobError::InvalidState.into());
+            }
+            Ok(Some(EnqueueKey::new(&old.profile)?))
+        }
+        _ => Err(JobError::InvalidState.into()),
+    }
+}
+
 impl SurrealTurnStore {
+    /// Authorize the scoped operation first. Lookup must only read independently
+    /// authenticated evidence for (run, key, profile), never submit a generation.
+    /// Validate the complete response and price before returning a receipt.
+    /// The callback runs at most once outside transaction retries. A timeout
+    /// can race a committed settlement, so retry reconciliation with the same key.
+    pub async fn reconcile_response(
+        &self,
+        run: &AgentRun,
+        key: &EnqueueKey,
+        lookup: impl AsyncFnOnce(
+            &AgentRun,
+            &EnqueueKey,
+            &EnqueueKey,
+        ) -> Result<Option<ProviderReceipt>, JobError>,
+    ) -> Result<Reconciliation, JobError> {
+        tokio::time::timeout(self.storage.operation_timeout, async {
+            let profile = self
+                .storage
+                .retry(|| async {
+                    let tx = self.storage.db.clone().begin().await?;
+                    let result = pending_profile(&tx, run, key).await;
+                    finish(tx, result).await
+                })
+                .await?;
+            let Some(profile) = profile else {
+                return Ok(Reconciliation::AlreadySettled);
+            };
+            let Some(receipt) = lookup(run, key, &profile).await? else {
+                return Ok(Reconciliation::Unresolved);
+            };
+            if receipt.run != *run
+                || receipt.request.key != *key
+                || receipt.request.profile != profile
+            {
+                return Err(JobError::IdempotencyConflict);
+            }
+            match self
+                .settle_response(
+                    run,
+                    &receipt.request,
+                    &receipt.binding,
+                    receipt.usage,
+                    &receipt.response,
+                )
+                .await?
+            {
+                Deduplication::Inserted(()) => Ok(Reconciliation::Settled),
+                Deduplication::Existing(()) => Ok(Reconciliation::AlreadySettled),
+            }
+        })
+        .await
+        .map_err(|_| JobError::StoreTimeout)?
+    }
+
     /// Atomically settle verified usage and save the corresponding response.
     /// Use a stable, nonempty binding covering the full normalized request.
     /// Never attach a replacement response to a usage-only settlement.

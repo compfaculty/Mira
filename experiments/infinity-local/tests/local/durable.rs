@@ -1,5 +1,7 @@
 //! One root thread, three provider rounds and one asynchronous tool call. No production provider.
-use super::policy::durable_model::{Admission, DurableModel, LIMITS, ReplayModel, report};
+use super::policy::durable_model::{
+    Admission, DurableModel, LIMITS, ReplayModel, reconciliation, report,
+};
 use super::server::{Server, TIMEOUT};
 use super::*;
 use infinity_agent_core::system::{NoRapHttp, local::LaunchingSystem};
@@ -509,6 +511,7 @@ async fn exercise() {
     let slots = Arc::new(Semaphore::new(1));
     let key = EnqueueKey::new(INPUT).unwrap();
     let store = Arc::new(connect(&server).await);
+    reconciliation::interrupt(&server, store.clone()).await;
     let interrupted = super::policy::durable_model::cancel_provider(store.clone()).await;
     let hold = store.remaining(&interrupted).await.unwrap().unwrap();
     complete_live(&slots, &store, &server).await;
@@ -539,6 +542,7 @@ async fn exercise() {
     ));
     assert!(lookup(&server, &cancelled).await.is_none());
     let store = Arc::new(store);
+    reconciliation::reconcile(&server, store.clone()).await;
     let (pending, expected) = prepare(&slots, Some(store.clone()), Some(&run))
         .await
         .unwrap();
@@ -662,6 +666,7 @@ async fn exercise() {
     // Lose the worker again. A new model cannot resend a settled round or
     // exceed the cumulative run limit under a fresh delivery identity.
     let store = Arc::new(restart(&mut server).await);
+    reconciliation::replay(store.clone()).await;
     super::policy::durable_model::check_recovery(store.clone(), &run, requests).await;
     assert!(store.remaining(&run).await.unwrap() == Some(after));
     assert_eq!(lookup(&server, &run).await, Some(42));

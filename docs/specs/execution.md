@@ -105,6 +105,16 @@ Apply [0005_agent_responses](../../crates/mira-execution/migrations/0005_agent_r
 
 Treat bindings and responses as sensitive data. The store persists supplied bytes without encryption at the application layer. Keep secrets out of them, restrict database and backup access and define retention before activation. The isolated mock uses full synthetic request bytes and versioned JSON chunks. A host can supply a stable cryptographic digest of a canonical request as its binding if it can reconstruct the request independently.
 
+### Reconciliation before settlement
+
+For a call admitted with `reserve_request`, a lost stream can leave the run blocked even when the provider finished. Authorize access to the original tenant, principal, run and call. Use `remaining` to identify a pending key. Keep the original store namespace and provider profile stable. No additional migration beyond 0005 is required.
+
+Call `reconcile_response` with the scoped run, original key and a trusted read-only lookup. The store checks that the call is bound and pending before passing the scope, key and persisted profile to the callback. It skips lookup for a settled call with a retained response. The callback runs at most once per invocation, outside database transactions and conflict retries. The operation timeout includes lookup. Use nonblocking, cancellation-safe I/O, bound concurrency and receipt size at the source, and give the reader no generation or write capability.
+
+- Return a `ProviderReceipt` only after authenticating the independent source, checking the complete response, verifying usage and pricing, and correlating the original request. The store compares scope, call key, profile, limits and exact request binding. The ordinary settlement transaction saves the response and refunds unused budget once. Concurrent identical evidence converges. Conflicting evidence arriving during settlement fails.
+- `Settled` and `AlreadySettled` allow ordinary `recover_response` checks. They confer no tool permissions. A retry after a lost settlement acknowledgement can return `AlreadySettled` without invoking the reader.
+- Return `None` when final evidence is absent. `Unresolved` describes this lookup only. Another worker may have settled concurrently. Missing receipts, lookup errors and invalid evidence do not release holds. After a timeout or cancellation, recheck durable state with the same identity. Never synthesize usage from partial output, use a fresh key or repeat generation to resolve uncertainty.
+
 ### Tool approval
 
 Decide whether approval is required before reservation. Use `reserve_for_approval` for consequential actions. Both reservation modes read as `Pending`, but ordinary `dispatch` cannot release a protected turn. The trusted host supplies an authenticated human decision to `dispatch_approved`. Bind the original scope, immutable turn including versioned tool and exact arguments, run-scoped nonce and absolute expiry outside model control. Never reconstruct a decision from the current request alone.
