@@ -1,5 +1,5 @@
-//! One root thread, one input and one asynchronous tool call. No production provider.
-use super::policy::durable_model::{DurableModel, report};
+//! One root thread, three provider rounds and one asynchronous tool call. No production provider.
+use super::policy::durable_model::{Admission, DurableModel, LIMITS, report};
 use super::server::{Server, TIMEOUT};
 use super::*;
 use infinity_agent_core::system::{NoRapHttp, local::LaunchingSystem};
@@ -11,7 +11,7 @@ use mira_execution::{
     Deduplication, EnqueueKey, JobError, JobKey, JobName,
     surreal::agent::{AGENT_SCHEMA_V1, ActionState, AgentRun, AgentTurn, SurrealTurnStore},
 };
-use std::{path::Path, sync::OnceLock, time::SystemTime};
+use std::{path::Path, time::SystemTime};
 use surrealdb::types::{Array, RecordId};
 use tokio::sync::{Notify, oneshot};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError, mpsc};
@@ -104,14 +104,14 @@ async fn prepare(
     store: Option<Arc<SurrealTurnStore>>,
 ) -> Result<(Pending, AgentTurn), TryAcquireError> {
     let permit = slots.clone().try_acquire_owned()?;
-    let scope = Arc::new(OnceLock::new());
+    let admission = Admission::default();
     let (model, mut control) = if let Some(storage) = &store {
         let (model, control) = mock_model();
         (
             static_model(DurableModel {
                 model,
                 store: storage.clone(),
-                scope: scope.clone(),
+                admission: admission.clone(),
             }),
             control,
         )
@@ -132,24 +132,27 @@ async fn prepare(
     let mut thread = system.thread_builder().launch().await;
     let id = thread.thread_id().to_owned();
     let run = AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap();
-    assert!(
-        scope
-            .set(AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap())
-            .is_ok()
-    );
+    if store.is_some() {
+        admission.bind(&run).unwrap();
+        admission
+            .allow("input-1.round-1", Message::user(TEXT))
+            .unwrap();
+    }
     tool.grant.lock().unwrap().thread = Some(id.clone());
     thread
         .send(InputMessage::user_text(id.clone(), TEXT), INPUT)
         .await
         .unwrap();
-    let request = control.next_request().await;
+    let request = timeout(TIMEOUT, control.next_request())
+        .await
+        .expect("initial provider request");
     assert_eq!(request.tools.len(), 1);
     assert_eq!(request.tools[0].name, ACTION);
     control.send_tool_call(CALL, ACTION, json!({"value":21}));
     if let Some(store) = &store {
         let held = store.remaining(&run).await.unwrap().unwrap();
         assert!(held.pending.is_some());
-        assert_eq!(held.calls, 0);
+        assert_eq!(held.calls, 2);
         control.finish_with_usage(Some(report(&request)));
     } else {
         control.finish();
@@ -160,10 +163,10 @@ async fn prepare(
         let left = store.remaining(&run).await.unwrap().unwrap();
         let usage = report(&request);
         assert!(left.pending.is_none());
-        assert_eq!(left.tokens, 8192 - usage.total_tokens as u32);
+        assert_eq!(left.tokens, LIMITS.tokens - usage.total_tokens as u32);
         assert_eq!(
             left.credits,
-            16384 - (usage.input_tokens + 2 * usage.output_tokens) as u32
+            LIMITS.credits - (usage.input_tokens + 2 * usage.output_tokens) as u32
         );
     }
     assert_eq!(call.to_string(), CALL);
@@ -528,7 +531,7 @@ async fn exercise() {
         Err(JobError::InvalidState)
     ));
     let left = store.remaining(&run).await.unwrap().unwrap();
-    assert!(left.pending.is_none() && left.calls == 0);
+    assert!(left.pending.is_none() && left.calls == 2);
     assert_eq!(
         reconcile(&store, &run, &key, &43u16.to_be_bytes()).await,
         Err(JobError::IdempotencyConflict)
@@ -552,7 +555,47 @@ async fn exercise() {
     };
     let _slot = slots.try_acquire().unwrap();
     let checkpoint = recover(&run, &saved.turn, &bytes).unwrap();
-    restore(checkpoint, Recovery::Complete).await;
+    let store = Arc::new(store);
+    let before = store.remaining(&run).await.unwrap().unwrap();
+    let admission = Admission::default();
+    admission.bind(&run).unwrap();
+    let (model, control) = mock_model();
+    let provider = DurableModel {
+        model,
+        store: store.clone(),
+        admission: admission.clone(),
+    };
+    let requests = restore(
+        checkpoint,
+        Recovery::Complete,
+        (static_model(provider), control),
+        |key, message| admission.allow(key, message).unwrap(),
+    )
+    .await
+    .unwrap();
+    let after = store.remaining(&run).await.unwrap().unwrap();
+    assert_eq!(
+        before.calls - after.calls,
+        2,
+        "both restored rounds must spend the durable budget"
+    );
+    assert_eq!(after.calls, 0);
+    let input = requests
+        .iter()
+        .map(|req| policy::usage(req, 0).input_tokens as u32)
+        .sum::<u32>();
+    let output = ("42".len() + "confirmed".len()) as u32;
+    assert_eq!(before.tokens - after.tokens, input + output);
+    assert_eq!(before.credits - after.credits, input + 2 * output);
+    assert!(after.pending.is_none());
+    drop(store);
+
+    // Lose the worker again. A new model cannot resend a settled round or
+    // exceed the cumulative run limit under a fresh delivery identity.
+    let store = Arc::new(restart(&mut server).await);
+    super::policy::durable_model::reject_replays(store.clone(), &run, requests).await;
+    assert!(store.remaining(&run).await.unwrap() == Some(after));
+    assert_eq!(lookup(&server, &run).await, Some(42));
 }
 
 #[tokio::test]

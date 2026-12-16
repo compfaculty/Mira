@@ -185,7 +185,12 @@ enum Recovery {
     LostInputId,
 }
 
-async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
+async fn restore(
+    mut snapshot: Checkpoint,
+    recovery: Recovery,
+    (model, mut control): (StaticModel, MockModelController),
+    admit: impl Fn(&'static str, Message),
+) -> Option<[infinity_provider_protocol::CompletionRequest; 2]> {
     if recovery == Recovery::LostInputId {
         // Simulate history append succeeding but the separate state write failing.
         assert!(snapshot.state.processed_message_ids.remove("input-1"));
@@ -202,7 +207,6 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
         grant: Arc::new(Mutex::new(snapshot.grant)),
         pending: None,
     };
-    let (model, mut control) = model();
     let system = AgentSystemBuilder::new_local(history.clone(), state.clone(), model)
         .without_builtin_tools()
         .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
@@ -217,7 +221,9 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
         .await
         .unwrap();
     if recovery == Recovery::LostInputId {
-        let request = control.next_request().await;
+        let request = timeout(Duration::from_secs(4), control.next_request())
+            .await
+            .expect("restored provider request");
         let original = Message::user("double 21");
         assert_eq!(
             request
@@ -231,7 +237,7 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
         control.finish();
         finish(&mut thread).await;
         system.shutdown().await;
-        return;
+        return None;
     }
     let result = ToolResult {
         id: call.to_string(),
@@ -246,8 +252,16 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
         display_as: None,
         subscription: false,
     };
+    admit(
+        "result-1",
+        Message::User {
+            content: vec![UserContent::ToolResult(result.clone())],
+        },
+    );
     thread.send(response.clone(), "result-1").await.unwrap();
-    let request = control.next_request().await;
+    let request = timeout(Duration::from_secs(4), control.next_request())
+        .await
+        .expect("restored provider request");
     assert!(
         matches!(request.chat_history.last(), Some(Message::User { content })
         if content == &[UserContent::ToolResult(result)])
@@ -262,7 +276,8 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
         1
     );
     control.send_text("42");
-    control.finish();
+    control.finish_with_usage(Some(policy::usage(&request, 2)));
+    let result_request = request;
     finish(&mut thread).await;
     // Infinity stores result identity in history, separately from input IDs.
     assert!(
@@ -276,11 +291,17 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
     );
     thread.send(response, "result-redelivery").await.unwrap();
     // A fresh input is a barrier behind the redelivery on the same queue.
-    thread.send_user_text("confirm").await.unwrap();
-    let request = control.next_request().await;
+    admit("input-2", Message::user("confirm"));
+    thread
+        .send(InputMessage::user_text(id.clone(), "confirm"), "input-2")
+        .await
+        .unwrap();
+    let request = timeout(Duration::from_secs(4), control.next_request())
+        .await
+        .expect("restored provider request");
     assert_eq!(request.chat_history.last(), Some(&Message::user("confirm")));
     control.send_text("confirmed");
-    control.finish();
+    control.finish_with_usage(Some(policy::usage(&request, 9)));
     finish(&mut thread).await;
     system.shutdown().await;
     assert!(control.try_next_request().is_none());
@@ -293,6 +314,7 @@ async fn restore(mut snapshot: Checkpoint, recovery: Recovery) {
         1
     );
     assert_eq!(tool.grant.lock().unwrap().receipt, Some((CALL.into(), 42)));
+    Some([result_request, request])
 }
 
 fn run(future: impl Future<Output = ()>) {
@@ -334,7 +356,17 @@ fn restart_with_pending_result() {
     assert_eq!(status.code(), Some(42));
     let bytes = bytes.unwrap();
     for recovery in [Recovery::Complete, Recovery::LostInputId] {
-        run(restore(serde_json::from_slice(&bytes).unwrap(), recovery));
+        run(async {
+            let complete = recovery == Recovery::Complete;
+            let restored = restore(
+                serde_json::from_slice(&bytes).unwrap(),
+                recovery,
+                model(),
+                |_, _| {},
+            )
+            .await;
+            assert_eq!(restored.is_some(), complete);
+        });
     }
 }
 

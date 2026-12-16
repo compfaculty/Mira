@@ -107,3 +107,11 @@ The [durable Infinity consumer](../../experiments/infinity-local/tests/local/dur
 The live test verified successful typed completion, cancellation before approval, and interruption after the synthetic destination committed but before returning its result. Three database restarts preserved the cancellation, blocked repeat dispatch and allowed receipt reconciliation. Cancelling a separate provider stream left its full reservation in place and blocked another request. The same hold survived restart.
 
 The fixture uses a trusted synthetic decision and a destination with a unique scoped key. The result does not establish remote cancellation, real model billing or general multi-turn recovery. Infinity remains a development dependency of the isolated consumer only.
+
+## M5-02 restored provider accounting
+
+The previous recovery helper constructed a fresh unmetered mock. A failing assertion showed that the tool-result and confirmation requests consumed zero durable calls. The [isolated model adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) now covers all three requests for one root thread. The host selects stable round keys and supplies the expected final message. Model clones share one admission slot. A mismatched message consumes the slot without contacting the mock. This check correlates the next message only. The trusted host still controls history validation, tools, model settings and scope.
+
+The synthetic fixture allows three calls with 8,192 serialized bytes per request including reserved output, 24,576 total tokens and 49,152 total credits. The old single-call limits remain immutable on any previously initialized run. Use fresh synthetic runs for this test. The experiment verifies the original tool call, a restored tool result and a subsequent user message against the same budget. It checks exact cumulative charges and a single destination effect.
+
+After the fourth database restart, both restored call keys returned existing reservations. A new key failed the call limit. None of the three attempts reached the provider. A settled call still has no durable model response in this adapter. If the worker dies between settlement and saving the next checkpoint, the host must reconcile the missing response. Never issue a replacement key automatically.
