@@ -71,3 +71,11 @@ The initial [Mira workspace lock](../../Cargo.lock) contains 40 registry package
 The cached Axum 0.8.9 archive checksum matches the workspace lock, its package metadata identifies the M0 revision `c59208c86fded335cd85e388030ad59347b0e5ae`, and its Rust source matches that checkout. The registry lock uses Axum Core 0.5.6 from `e710a97a5a8e1e2f629f78e0377d7ab17e597eaf`, compared with 0.5.5 from the M0 source checkout. Its archive checksum matches the workspace lock. The source differences are documentation and lint attributes. Both crates retain their packaged MIT license notices. All other third-party package versions and checksums match the M0 minimal consumer lock. [M0 baseline comparison](baseline-report.md#provenance)
 
 Host-filtered Cargo metadata identified the build scripts for `httparse`, `libc`, `proc-macro2`, `quote`, and `serde_core`, plus the `tokio-macros` proc macro. The SurrealDB server retains its [separate patched lock and artifact record](surrealdb-patched-build.md). The SDK is planned for M2. Baseline CI and full policy checks are tracked in [M1-02](../../plans/backlog.md).
+
+## Standalone app resolution on 2026-12-16
+
+The cached crates.io index marked Serde, serde_core and serde_derive 1.0.229 as yanked. The existing workspace lock still built, but a generated app failed at `cargo generate-lockfile --offline` even with the database feature off. Cargo resolves optional dependencies when creating that lock.
+
+The three direct Serde pins in Mira, the reference app and the CLI template now use 1.0.230. The workspace lock changes only these three registry packages and their checksums. All three cached archive SHA-256 values matched the lock. Packaged metadata reports [serde-rs/serde](https://github.com/serde-rs/serde) revision `0233d417233589e5429d6235cacdb93d738d543a`, MIT OR Apache-2.0 and Rust 1.71. The local comparison covered manifest changes, compiler-version handling in the build scripts and selected derive changes. The existing build scripts and proc macro remain build-time dependencies. No upstream signature or advisory verification was performed.
+
+A fresh generated application resolves its own graph against the available registry metadata. The [scaffold check](../../crates/mira-cli/tests/scaffold.py) verifies this separately from the locked workspace. Keep dependency edits together for dedicated review.

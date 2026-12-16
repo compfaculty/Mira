@@ -19,7 +19,7 @@ hex = { version = "=0.4.3", optional = true }
 mira = { path = @MIRA_PATH@ }
 qrcode = { version = "=0.14.1", default-features = false, features = ["svg"], optional = true }
 rand = { version = "=0.10.4", optional = true }
-serde = { version = "=1.0.229", features = ["derive"], optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
 sha2 = { version = "=0.10.9", optional = true }
 surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"], optional = true }
 tokio = { version = "=1.54.1", default-features = false, features = ["macros", "net", "rt"] }

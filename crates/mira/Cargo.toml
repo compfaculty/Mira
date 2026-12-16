@@ -19,7 +19,7 @@ hyper-util = { version = "=0.1.21", default-features = false, features = ["servi
 mira-admin = { path = "../mira-admin", optional = true }
 instant-acme = { version = "=0.8.5", default-features = false, features = ["aws-lc-rs"], optional = true }
 rustls = { version = "=0.23.47", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-serde = { version = "=1.0.229", features = ["derive"], optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.154", optional = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false }
