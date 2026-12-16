@@ -31,6 +31,12 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
+      - name: Build a standalone app and test the getting-started guide
+        run: |
+          cargo fetch --locked
+          cargo build --locked --offline -p mira-cli
+          python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+
   pebble-totp:
     name: Live Pebble TOTP integration
     # The approved database binary is a private fixture.

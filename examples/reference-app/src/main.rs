@@ -28,6 +28,14 @@ async fn main() -> io::Result<()> {
     }
     #[cfg(not(feature = "surrealdb"))]
     {
+        if let Some(command) = std::env::args_os().nth(1) {
+            let message = if command == "migrate" {
+                "migrations require a database profile. Run cargo run --locked -p mira-reference-app --features surrealdb -- migrate"
+            } else {
+                "unknown command"
+            };
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
         mira::Server::from_env()?
             .serve_with_graceful_shutdown(mira::router())
             .await

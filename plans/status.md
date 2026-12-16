@@ -167,6 +167,29 @@ git diff --check
 
 The scaffold smoke passed with loopback socket access after the default sandbox denied the health check. The doc-test command found zero doctests. The workspace's manually invoked shutdown and Pebble fixtures remained ignored in the Rust test commands. Cargo audit, deny, and vet were unavailable locally. The workspace manifests and lockfile did not change.
 
+## Standalone app and tutorial verification
+
+On 2026-12-16 the default reference binary processed HTTP configuration when asked to migrate. A regression test reproduced the wrong error with an invalid HTTP mode. The reference app and scaffold now reject unsupported commands before server startup. A separate clean scaffold failed to resolve yanked Serde 1.0.229. [Dependency evidence](../docs/research/dependency-inventory.md#standalone-app-resolution-on-2026-12-16)
+
+The [getting-started guide](../START_HERE.md) includes a [route tutorial](../docs/guides/first-route.md) embedded in generated READMEs. The scaffold smoke test resolved a fresh lock offline, checked the default server on loopback, applied the documented edits and ran seven HTTP cases in the generated project. CI now includes this check. Hosted results are pending.
+
+Local checks on ARM64 macOS with Rust 1.100.0 passed.
+
+```sh
+cargo test --offline --locked -p mira-reference-app --test commands
+cargo build --locked --offline -p mira-cli
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo test --workspace --locked --offline
+cargo test --workspace --doc --locked --offline
+cargo test --locked --offline -p mira-reference-app --features surrealdb
+cargo test --offline --locked -p mira-reference-app --features totp
+cargo test --locked --offline -p mira-reference-app --features totp,acme
+```
+
+The workspace ran 57 tests with one shutdown fixture ignored by Cargo. Running `python3 -B crates/mira/tests/shutdown.py` separately verified graceful drain and forced closure in all four server modes. The doc-test command selected zero tests. The three feature runs passed 11, 16 and 16 tests respectively. All three [job exercises](../docs/guides/jobs.md) passed individually. The item client passed a Python syntax check. Live database and authenticator flows were outside this run. Cargo audit, deny and vet were unavailable.
+
 ## M2 minimal app scaffold
 
 `mira new` creates a standalone Cargo project with the pinned toolchain, a local Mira crate dependency, and loopback liveness. The CLI rejects invalid names and existing destinations and escapes the dependency path in the generated manifest. The CLI has no external dependencies. The full application scaffold depends on the HTTPS and authentication milestones. [Quickstart](../README.md#scaffold-a-minimal-app)

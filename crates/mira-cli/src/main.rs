@@ -95,7 +95,12 @@ fn scaffold(destination: &Path, name: &str, mira_path: &Path) -> io::Result<()> 
     let manifest = include_str!("../templates/Cargo.toml.in")
         .replacen("@NAME@", name, 1)
         .replacen("@MIRA_PATH@", &toml_string(mira_path), 1);
-    let readme = include_str!("../templates/README.md.in").replace("@NAME@", name);
+    let readme = include_str!("../templates/README.md.in")
+        .replace("@NAME@", name)
+        .replace(
+            "@FIRST_ROUTE@",
+            include_str!("../../../docs/guides/first-route.md"),
+        );
     let files = [
         ("Cargo.toml", manifest.as_str()),
         ("src/main.rs", include_str!("../templates/main.rs")),

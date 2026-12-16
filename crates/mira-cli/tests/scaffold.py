@@ -2,6 +2,7 @@
 
 import http.client
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -38,6 +39,25 @@ def check_health(app):
         finally:
             connection.close()
     raise AssertionError("App did not serve /healthz within 10 seconds")
+
+
+def check_tutorial(project: Path, target: Path) -> None:
+    readme = (project / "README.md").read_text()
+    guide = (ROOT / "docs/guides/first-route.md").read_text()
+    assert guide in readme
+    snippets = re.findall(r"^```rust\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
+    assert len(snippets) == 2
+    main = project / "src/main.rs"
+    source = main.read_text()
+    original = ".serve_with_graceful_shutdown(mira::router())"
+    assert source.count(original) == 1
+    main.write_text(source.replace(original, ".serve_with_graceful_shutdown(app())")
+                    + "\n" + "\n".join(snippets))
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "--offline", "--target-dir", target],
+        cwd=project, check=True, timeout=180, stdout=subprocess.PIPE, text=True,
+    )
+    assert "tests::public_routes" in result.stdout, result.stdout
 
 
 def main(cli):
@@ -105,13 +125,19 @@ def main(cli):
             for crate in ("mira-admin v", "surrealdb v"):
                 assert (crate in tree) == bool(feature_args), (crate, tree)
         binary = target / "debug" / (name + ".exe" if os.name == "nt" else name)
+        result = subprocess.run(
+            [binary, "migrate"], cwd=project, capture_output=True, text=True, timeout=10,
+            env={**os.environ, "MIRA_HTTP_MODE": "invalid"},
+        )
+        assert result.returncode != 0 and "--features surrealdb" in result.stderr, result
         with subprocess.Popen([binary], cwd=project) as app:
             try:
                 check_health(app)
             finally:
                 app.kill()
+        check_tutorial(project, target)
         assert parent_manifest.read_text() == workspace
-        print("Scaffold validation and HTTP smoke passed")
+        print("Scaffold validation, HTTP smoke and tutorial passed")
 
 
 if __name__ == "__main__":

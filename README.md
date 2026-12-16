@@ -7,12 +7,14 @@
 [![Rust 1.100.0](.github/badges/rust.svg)](rust-toolchain.toml)
 [![Development milestone M4 — Durable execution](.github/badges/milestone.svg)](plans/status.md)
 
-[Quickstart](#quickstart) · [Development](#development) · [Architecture](docs/03-architecture.md) · [Roadmap](plans/roadmap.md)
+[How to use Mira](START_HERE.md) · [Quickstart](#quickstart) · [Development](#development) · [Architecture](docs/03-architecture.md) · [Roadmap](plans/roadmap.md)
 
 Mira aims to bring routing, persistence, authentication, administration, and background execution into one Rust framework. AI agents are planned as an optional runtime profile.
 
 > [!NOTE]
 > Mira is in early development. The Axum reference app supports opt-in SurrealDB migrations, authenticated CRUD and a server-rendered admin interface with two-factor sign-in. The separate `mira-execution` crate supports [durable jobs and workflows](docs/specs/execution.md) with lease recovery and persisted event waits. [Baseline decision](docs/adr/0004-baseline-selection.md)
+
+**New to Mira?** [Create a service](START_HERE.md#create-an-app), [write and test your first routes](docs/guides/first-route.md), [work with private items](docs/guides/items.md), or [see what happens when a worker stops](docs/guides/jobs.md).
 
 ## Quickstart
 
@@ -32,11 +34,12 @@ The endpoint returns `ok`.
 
 ### Scaffold a minimal app
 
-Build the CLI from the Mira checkout, then run it from the directory where you want the new app. Set `MIRA_ROOT` to the absolute path to your checkout.
+Build the CLI from the Mira checkout, then run it from the directory where you want the new app. This example creates a sibling directory next to the checkout.
 
 ```sh
+MIRA_ROOT="$(pwd -P)"
 cargo build --locked -p mira-cli
-cd /path/to/projects
+cd ..
 "$MIRA_ROOT/target/debug/mira" new my-service --mira-path "$MIRA_ROOT/crates/mira"
 cd my-service
 cargo run
@@ -175,7 +178,7 @@ python3 -B examples/reference-app/tests/login_rate_limit.py /path/to/app-binary
 
 ### Enroll an authenticator app
 
-Apply the reference database migrations through 0009, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
+Apply all reference database migrations, including 0010, then run the loopback app with `--features totp`. Supply `MIRA_REFERENCE_DB_PASSWORD` as usual and provide `MIRA_REFERENCE_TOTP_KEY` through your secret manager. Use a dedicated random 32-byte key encoded as 64 hexadecimal characters and retain it across restarts.
 
 ```sh
 cargo run --locked -p mira-reference-app --features totp
@@ -269,13 +272,18 @@ The separate **Live Pebble TOTP integration** CI job runs on pushes to `main` an
 
 ## Development
 
-CI checks formatting, runs Clippy with warnings denied, and runs locked workspace tests on Ubuntu. Run the same checks locally.
+CI checks formatting, runs Clippy with warnings denied, runs locked workspace tests and builds a fresh standalone app on Ubuntu. Run the same checks locally.
 
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo fetch --locked
+cargo build --locked --offline -p mira-cli
+python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
 ```
+
+The scaffold check needs Python 3.11 or newer and port 3000 free. It verifies a fresh lockfile, loopback liveness and the generated README tutorial.
 
 The [coverage snapshot](plans/status.md#mira-core-coverage-snapshot) measures the core library at the M1 baseline. See the [quality and release gates](docs/05-quality.md) for the broader verification plan.
 
@@ -286,4 +294,4 @@ The [coverage snapshot](plans/status.md#mira-core-coverage-snapshot) measures th
 - **Project status** · [Current status](plans/status.md), [roadmap](plans/roadmap.md), and [backlog](plans/backlog.md)
 - **Engineering** · [Security](docs/04-security.md), [developer experience](docs/06-developer-experience.md), and [governance](docs/07-governance.md)
 - **Research** · [Baseline audit](docs/research/baseline-audit.md), [M0 findings](docs/research/baseline-report.md), [Infinity evaluation](docs/research/infinity-evaluation.md), and [sources](docs/research/sources.md)
-- **Repository guidance** · [Agent instructions](AGENTS.md) and [original research prompt](START_HERE.md)
+- **Repository guidance** · [Agent instructions](AGENTS.md) and [getting started](START_HERE.md)

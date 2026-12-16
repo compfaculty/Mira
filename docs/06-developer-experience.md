@@ -1,5 +1,7 @@
 # Developer experience
 
+Start with [How to use Mira](../START_HERE.md) for runnable examples. This document also describes future tooling.
+
 ## Principles
 
 Mira is opinionated: one recommended structure, integrated primitives, straightforward CLI and extension hooks. Optimize for humans and coding agents, not number of configuration knobs. Provide complete, runnable examples, a concise API index, error explanations and upgrade guides.
