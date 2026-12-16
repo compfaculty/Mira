@@ -136,58 +136,78 @@ fn encoded_size(value: &impl Serialize) -> Result<u64, CompletionError> {
 #[async_trait]
 impl CompletionModel for Metered {
     async fn stream(&self, mut request: CompletionRequest) -> Result<ModelStream, CompletionError> {
-        if request.additional_params.is_some() {
-            return Err(denied());
-        }
-        let cap = request.max_tokens.unwrap_or(OUTPUT_CAP).min(OUTPUT_CAP);
-        request.max_tokens = Some(cap);
-        let input = encoded_size(&request)?;
-        if input + cap > CONTEXT as u64 {
-            return Err(denied());
-        }
+        let (input, cap) = bounds(&mut request)?;
         let id = self
             .budget
             .lock()
             .unwrap()
             .reserve(input, cap)
             .ok_or_else(denied)?;
-        // Infinity may dispatch a tool as soon as the ToolCall chunk arrives.
-        // Release this small response only after validating its final usage.
-        timeout(Duration::from_secs(2), async {
-            let mut incoming = self.model.stream(request).await?;
-            let mut chunks = Vec::new();
-            let mut output = 0u64;
-            while let Some(chunk) = incoming.next().await {
-                let chunk = chunk?;
-                let size = match &chunk {
-                    StreamChunk::Final(response) => {
-                        let usage = response.usage.ok_or_else(denied)?;
-                        if usage.output_tokens != output {
-                            return Err(denied());
-                        }
-                        self.budget
-                            .lock()
-                            .unwrap()
-                            .settle(id, usage)
-                            .map_err(|_| denied())?;
-                        chunks.push(Ok(chunk));
-                        return Ok(Box::pin(stream::iter(chunks)) as ModelStream);
-                    }
-                    StreamChunk::Text(text) => text.len() as u64,
-                    StreamChunk::ToolCall(call) => encoded_size(call)?,
-                    _ => return Err(denied()),
-                };
-                output = output.checked_add(size).ok_or_else(denied)?;
-                if output > cap || chunks.len() >= MAX_CHUNKS {
-                    return Err(denied());
-                }
-                chunks.push(Ok(chunk));
-            }
-            Err(denied())
-        })
-        .await
-        .map_err(|_| denied())?
+        let (response, usage) = verified(&self.model, request, input, cap).await?;
+        self.budget
+            .lock()
+            .unwrap()
+            .settle(id, usage)
+            .map_err(|_| denied())?;
+        Ok(response)
     }
+}
+
+fn bounds(request: &mut CompletionRequest) -> Result<(u64, u64), CompletionError> {
+    if request.additional_params.is_some() {
+        return Err(denied());
+    }
+    let cap = request.max_tokens.unwrap_or(OUTPUT_CAP).min(OUTPUT_CAP);
+    request.max_tokens = Some(cap);
+    let input = encoded_size(request)?;
+    if cap == 0 || input + cap > CONTEXT as u64 {
+        return Err(denied());
+    }
+    Ok((input, cap))
+}
+
+async fn verified(
+    model: &MockCompletionModel,
+    request: CompletionRequest,
+    input: u64,
+    cap: u64,
+) -> Result<(ModelStream, Usage), CompletionError> {
+    // Infinity may dispatch a tool as soon as the ToolCall chunk arrives.
+    // Release this small response only after validating its final usage.
+    timeout(Duration::from_secs(2), async {
+        let mut incoming = model.stream(request).await?;
+        let mut chunks = Vec::new();
+        let mut output = 0u64;
+        while let Some(chunk) = incoming.next().await {
+            let chunk = chunk?;
+            let size = match &chunk {
+                StreamChunk::Final(response) => {
+                    let usage = response.usage.ok_or_else(denied)?;
+                    if usage.output_tokens != output
+                        || output == 0
+                        || usage.input_tokens != input
+                        || usage.cached_input_tokens != 0
+                        || input.checked_add(output) != Some(usage.total_tokens)
+                    {
+                        return Err(denied());
+                    }
+                    chunks.push(Ok(chunk));
+                    return Ok((Box::pin(stream::iter(chunks)) as ModelStream, usage));
+                }
+                StreamChunk::Text(text) => text.len() as u64,
+                StreamChunk::ToolCall(call) => encoded_size(call)?,
+                _ => return Err(denied()),
+            };
+            output = output.checked_add(size).ok_or_else(denied)?;
+            if output > cap || chunks.len() >= MAX_CHUNKS {
+                return Err(denied());
+            }
+            chunks.push(Ok(chunk));
+        }
+        Err(denied())
+    })
+    .await
+    .map_err(|_| denied())?
 }
 
 fn usage(request: &CompletionRequest, output: u64) -> Usage {
@@ -381,4 +401,90 @@ fn oversized_inputs_and_iteration_exhaustion_never_reach_provider() {
         assert!(control.try_next_request().is_none());
         assert_eq!(model.budget.lock().unwrap().left, left);
     });
+}
+
+#[cfg(feature = "durable")]
+pub(super) mod durable_model {
+    use super::*;
+    use mira_execution::{
+        Deduplication, EnqueueKey,
+        surreal::agent::{AgentRun, ProviderCall, RunLimits, SurrealTurnStore, Usage as Charge},
+    };
+    use std::sync::OnceLock;
+
+    // The host binds the launched thread before it delivers the only input.
+    #[derive(Clone)]
+    pub struct DurableModel {
+        pub model: MockCompletionModel,
+        pub store: Arc<SurrealTurnStore>,
+        pub scope: Arc<OnceLock<AgentRun>>,
+    }
+
+    #[async_trait]
+    impl CompletionModel for DurableModel {
+        async fn stream(
+            &self,
+            mut request: CompletionRequest,
+        ) -> Result<ModelStream, CompletionError> {
+            let run = self.scope.get().ok_or_else(denied)?;
+            let (input, cap) = bounds(&mut request)?;
+            // bounds limits the entire synthetic request to 8192 bytes.
+            let call = ProviderCall {
+                key: EnqueueKey::new("input-1.round-1").map_err(|_| denied())?,
+                profile: EnqueueKey::new("offline-v1").map_err(|_| denied())?,
+                input_tokens: input as u32,
+                output_cap: cap as u32,
+                credit_cap: (input + 2 * cap) as u32,
+            };
+            let limits = RunLimits {
+                tokens: CONTEXT as u32,
+                credits: 2 * CONTEXT as u32,
+                calls: 1,
+            };
+            if self.store.reserve_call(run, limits, &call).await != Ok(Deduplication::Inserted(()))
+            {
+                return Err(denied());
+            }
+            let (response, report) = verified(&self.model, request, input, cap).await?;
+            let charge = Charge {
+                input_tokens: call.input_tokens,
+                output_tokens: report.output_tokens as u32,
+                credits: (input + 2 * report.output_tokens) as u32,
+            };
+            self.store
+                .settle_call(run, &call.key, charge)
+                .await
+                .map_err(|_| denied())?;
+            Ok(response)
+        }
+    }
+
+    pub async fn cancel_provider(store: Arc<SurrealTurnStore>) -> AgentRun {
+        let run = || AgentRun::new("fixture", "operator", "cancel-provider").unwrap();
+        let (model, mut control) = mock_model();
+        let provider = DurableModel {
+            model,
+            store: store.clone(),
+            scope: Arc::new(OnceLock::from(run())),
+        };
+        let active = provider.clone();
+        let task = tokio::spawn(async move { active.stream(request()).await });
+        let sent = control.next_request().await;
+        task.abort();
+        assert!(matches!(task.await,Err(e) if e.is_cancelled()));
+        assert!(provider.stream(request()).await.is_err());
+        assert!(control.try_next_request().is_none());
+        let held = store.remaining(&run()).await.unwrap().unwrap();
+        assert_eq!(
+            held.tokens,
+            CONTEXT as u32 - encoded_size(&sent).unwrap() as u32 - 4
+        );
+        assert!(held.pending.is_some());
+        run()
+    }
+
+    pub fn report(request: &CompletionRequest) -> Usage {
+        let call = infinity_provider_protocol::ToolCall::new(CALL, ACTION, json!({"value":21}));
+        usage(request, encoded_size(&call).unwrap())
+    }
 }

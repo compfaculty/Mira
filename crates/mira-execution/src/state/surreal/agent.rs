@@ -2,6 +2,7 @@
 //! Bind scope and principal from authenticated host state before calling the store.
 
 mod policy;
+pub mod runtime;
 pub use policy::*;
 
 use super::{ResultInTx, SurrealJobStore, Tx, TxError, create, fetch, finish};

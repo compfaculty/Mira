@@ -226,6 +226,7 @@ async fn live_policy_recovery() {
     );
     drop(store);
     approvals(&mut server, &run).await;
+    runtime_tests::exercise(&connect(&server).await).await;
 }
 
 async fn approvals(server: &mut Server, run: &AgentRun) {
@@ -351,3 +352,6 @@ async fn approvals(server: &mut Server, run: &AgentRun) {
     );
     assert!(store.latest(run).await.unwrap().unwrap().state == ActionState::Revoked);
 }
+
+#[path = "runtime.rs"]
+mod runtime_tests;

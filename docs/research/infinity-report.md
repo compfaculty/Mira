@@ -99,3 +99,11 @@ timeout 360 bash -ec '
   cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
 '
 ```
+
+## M5-02 typed tools and cancellation
+
+The [durable Infinity consumer](../../experiments/infinity-local/tests/local/durable.rs) now uses Mira's [typed tool adapter](../specs/execution.md#m5-02-typed-tools-and-cancellation) with one root thread, one synthetic model round and one approval-required tool. Infinity receives only the explicitly registered tool. The host validates the checkpoint and tool arguments before dispatch. The mock provider wrapper reserves the call before sending and buffers the response until complete usage is validated and settled. Token counts use serialized bytes and synthetic prices.
+
+The live test verified successful typed completion, cancellation before approval, and interruption after the synthetic destination committed but before returning its result. Three database restarts preserved the cancellation, blocked repeat dispatch and allowed receipt reconciliation. Cancelling a separate provider stream left its full reservation in place and blocked another request. The same hold survived restart.
+
+The fixture uses a trusted synthetic decision and a destination with a unique scoped key. The result does not establish remote cancellation, real model billing or general multi-turn recovery. Infinity remains a development dependency of the isolated consumer only.

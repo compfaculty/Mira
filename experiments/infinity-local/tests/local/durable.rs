@@ -1,13 +1,19 @@
 //! One root thread, one input and one asynchronous tool call. No production provider.
+use super::policy::durable_model::{DurableModel, report};
 use super::server::{Server, TIMEOUT};
 use super::*;
 use infinity_agent_core::system::{NoRapHttp, local::LaunchingSystem};
+use mira_execution::surreal::agent::{
+    AGENT_POLICY_SCHEMA_V1, Approval,
+    runtime::{ApprovedTool, ToolAdapter, ToolOutcome},
+};
 use mira_execution::{
     Deduplication, EnqueueKey, JobError, JobKey, JobName,
     surreal::agent::{AGENT_SCHEMA_V1, ActionState, AgentRun, AgentTurn, SurrealTurnStore},
 };
-use std::path::Path;
+use std::{path::Path, sync::OnceLock, time::SystemTime};
 use surrealdb::types::{Array, RecordId};
+use tokio::sync::{Notify, oneshot};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError, mpsc};
 
 const INPUT: &str = "input-1";
@@ -93,9 +99,25 @@ struct Pending {
     _permit: OwnedSemaphorePermit,
 }
 
-async fn prepare(slots: &Arc<Semaphore>) -> Result<(Pending, AgentTurn), TryAcquireError> {
+async fn prepare(
+    slots: &Arc<Semaphore>,
+    store: Option<Arc<SurrealTurnStore>>,
+) -> Result<(Pending, AgentTurn), TryAcquireError> {
     let permit = slots.clone().try_acquire_owned()?;
-    let (model, mut control) = model();
+    let scope = Arc::new(OnceLock::new());
+    let (model, mut control) = if let Some(storage) = &store {
+        let (model, control) = mock_model();
+        (
+            static_model(DurableModel {
+                model,
+                store: storage.clone(),
+                scope: scope.clone(),
+            }),
+            control,
+        )
+    } else {
+        model()
+    };
     let history = InMemoryConversationStore::new();
     let state = InMemoryStateStore::new();
     let (tx, mut rx) = mpsc::channel(1);
@@ -110,6 +132,11 @@ async fn prepare(slots: &Arc<Semaphore>) -> Result<(Pending, AgentTurn), TryAcqu
     let mut thread = system.thread_builder().launch().await;
     let id = thread.thread_id().to_owned();
     let run = AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap();
+    assert!(
+        scope
+            .set(AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap())
+            .is_ok()
+    );
     tool.grant.lock().unwrap().thread = Some(id.clone());
     thread
         .send(InputMessage::user_text(id.clone(), TEXT), INPUT)
@@ -119,9 +146,26 @@ async fn prepare(slots: &Arc<Semaphore>) -> Result<(Pending, AgentTurn), TryAcqu
     assert_eq!(request.tools.len(), 1);
     assert_eq!(request.tools[0].name, ACTION);
     control.send_tool_call(CALL, ACTION, json!({"value":21}));
-    control.finish();
+    if let Some(store) = &store {
+        let held = store.remaining(&run).await.unwrap().unwrap();
+        assert!(held.pending.is_some());
+        assert_eq!(held.calls, 0);
+        control.finish_with_usage(Some(report(&request)));
+    } else {
+        control.finish();
+    }
     finish(&mut thread).await;
     let (call, argument) = rx.recv().await.unwrap();
+    if let Some(store) = &store {
+        let left = store.remaining(&run).await.unwrap().unwrap();
+        let usage = report(&request);
+        assert!(left.pending.is_none());
+        assert_eq!(left.tokens, 8192 - usage.total_tokens as u32);
+        assert_eq!(
+            left.credits,
+            16384 - (usage.input_tokens + 2 * usage.output_tokens) as u32
+        );
+    }
     assert_eq!(call.to_string(), CALL);
     assert!(tool.grant.lock().unwrap().receipt.is_none());
     let snapshot = Snapshot {
@@ -153,15 +197,15 @@ async fn prepare(slots: &Arc<Semaphore>) -> Result<(Pending, AgentTurn), TryAcqu
 
 async fn start(
     slots: &Arc<Semaphore>,
-    store: &SurrealTurnStore,
-) -> Result<Pending, TryAcquireError> {
-    let (pending, turn) = prepare(slots).await?;
+    store: &Arc<SurrealTurnStore>,
+) -> Result<(Pending, AgentTurn), TryAcquireError> {
+    let (pending, turn) = prepare(slots, Some(store.clone())).await?;
     validate(&pending.run, &turn).unwrap();
     assert_eq!(
-        store.reserve(&pending.run, &turn).await,
+        store.reserve_for_approval(&pending.run, &turn).await,
         Ok(Deduplication::Inserted(()))
     );
-    Ok(pending)
+    Ok((pending, turn))
 }
 
 impl Pending {
@@ -244,7 +288,7 @@ fn recover(run: &AgentRun, turn: &AgentTurn, receipt: &[u8]) -> Result<Checkpoin
 fn inconsistent_checkpoint_never_reaches_the_runtime() {
     run(async {
         let slots = Arc::new(Semaphore::new(1));
-        let (pending, mut turn) = prepare(&slots).await.unwrap();
+        let (pending, mut turn) = prepare(&slots, None).await.unwrap();
         let scope = pending.stop().await;
         let receipt = 42u16.to_be_bytes();
         assert!(recover(&scope, &turn, &receipt).is_ok());
@@ -304,6 +348,91 @@ async fn reconcile(
     store.complete(run, key, receipt).await
 }
 
+struct Destination {
+    db: surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    pause_after_commit: Option<Arc<Notify>>,
+}
+
+impl ApprovedTool for Destination {
+    type Input = u8;
+    type Output = u16;
+
+    fn key(&self) -> JobKey {
+        tool_key()
+    }
+
+    fn decode(&self, arguments: &[u8]) -> Result<u8, JobError> {
+        match arguments {
+            [value] => Ok(*value),
+            _ => Err(JobError::InvalidState),
+        }
+    }
+
+    fn permitted(&self, run: &AgentRun, turn: &AgentTurn, input: &u8) -> bool {
+        *input == 21 && permitted(run, turn)
+    }
+
+    async fn execute(&self, run: &AgentRun, key: &EnqueueKey, input: &u8) -> Result<u16, JobError> {
+        if key.as_str() != INPUT {
+            return Err(JobError::InvalidPolicy);
+        }
+        let value = 2 * u16::from(*input);
+        self.db
+            .query("CREATE $effect SET output = $value")
+            .bind(("effect", destination(run)))
+            .bind(("value", value))
+            .await
+            .map_err(|_| JobError::StoreUnavailable)?
+            .check()
+            .map_err(|_| JobError::StoreUnavailable)?;
+        // Hold the response after the independent commit until the host cancels.
+        if let Some(committed) = &self.pause_after_commit {
+            committed.notify_one();
+            std::future::pending::<()>().await;
+        }
+        Ok(value)
+    }
+
+    fn receipt(&self, input: &u8, output: &u16) -> Result<Vec<u8>, JobError> {
+        if *output != 2 * u16::from(*input) {
+            return Err(JobError::IdempotencyConflict);
+        }
+        Ok(output.to_be_bytes().to_vec())
+    }
+}
+
+async fn complete_live(slots: &Arc<Semaphore>, store: &Arc<SurrealTurnStore>, server: &Server) {
+    let (pending, turn) = start(slots, store).await.unwrap();
+    let nonce = EnqueueKey::new("live-decision").unwrap();
+    let approval = Approval {
+        run: &pending.run,
+        turn: &turn,
+        nonce: &nonce,
+        expires: SystemTime::now() + Duration::from_secs(60),
+    };
+    let adapter = ToolAdapter::new(
+        Destination {
+            db: server.runtime().await,
+            pause_after_commit: None,
+        },
+        1,
+        TIMEOUT,
+    )
+    .unwrap();
+    let (_keep, signal) = oneshot::channel();
+    assert_eq!(
+        adapter
+            .invoke(store, &pending.run, &turn.input_key, &approval, signal)
+            .await,
+        Ok(ToolOutcome::Completed(42))
+    );
+    let run = pending.stop().await;
+    assert_eq!(lookup(server, &run).await, Some(42));
+    assert!(
+        store.latest(&run).await.unwrap().unwrap().state == ActionState::Completed(vec![0, 42])
+    );
+}
+
 async fn exercise() {
     let binary = std::env::var_os("MIRA_EXECUTION_SURREAL_BINARY").unwrap();
     let mut server = Server::new(Path::new(&binary)).await;
@@ -319,52 +448,71 @@ async fn exercise() {
         .check()
         .unwrap();
     owner.query(AGENT_SCHEMA_V1).await.unwrap().check().unwrap();
+    owner
+        .query(AGENT_POLICY_SCHEMA_V1)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
     drop(owner);
     let slots = Arc::new(Semaphore::new(1));
     let key = EnqueueKey::new(INPUT).unwrap();
-    let store = connect(&server).await;
-    let pending = start(&slots, &store).await.unwrap();
+    let store = Arc::new(connect(&server).await);
+    let interrupted = super::policy::durable_model::cancel_provider(store.clone()).await;
+    let hold = store.remaining(&interrupted).await.unwrap().unwrap();
+    complete_live(&slots, &store, &server).await;
+    let (pending, _) = start(&slots, &store).await.unwrap();
     assert!(matches!(
         start(&slots, &store).await,
         Err(TryAcquireError::NoPermits)
     ));
-    // Cancel at the durable boundary before stopping the waiting driver.
-    assert!(
-        store
-            .dispatch(&pending.run, &key, |_, _| false)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    // No human decision is needed to cancel a waiting action.
+    store.cancel_pending(&pending.run, &key).await.unwrap();
     let cancelled = pending.stop().await;
     assert_eq!(slots.available_permits(), 1);
-    let run = start(&slots, &store).await.unwrap().stop().await;
+    let (pending, expected) = start(&slots, &store).await.unwrap();
+    let run = pending.stop().await;
     drop(store);
 
     let store = restart(&mut server).await;
+    assert!(store.remaining(&interrupted).await.unwrap() == Some(hold));
     assert!(store.latest(&cancelled).await.unwrap().unwrap().state == ActionState::Revoked);
     assert!(matches!(
         store.dispatch(&cancelled, &key, permitted).await,
         Err(JobError::InvalidState)
     ));
     assert!(lookup(&server, &cancelled).await.is_none());
-    let action = store
-        .dispatch(&run, &key, permitted)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(permitted(&run, &action));
-    let value = 2 * u16::from(action.arguments[0]);
-    server
-        .runtime()
-        .await
-        .query("CREATE $effect SET output = $value")
-        .bind(("effect", destination(&run)))
-        .bind(("value", value))
-        .await
-        .unwrap()
-        .check()
-        .unwrap();
+    let nonce = EnqueueKey::new("operator-decision").unwrap();
+    let approval = Approval {
+        run: &run,
+        turn: &expected,
+        nonce: &nonce,
+        expires: SystemTime::now() + Duration::from_secs(60),
+    };
+    let committed = Arc::new(Notify::new());
+    let adapter = ToolAdapter::new(
+        Destination {
+            db: server.runtime().await,
+            pause_after_commit: Some(committed.clone()),
+        },
+        1,
+        TIMEOUT,
+    )
+    .unwrap();
+    let (cancel, signal) = oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        adapter.invoke(&store, &run, &key, &approval, signal),
+        async {
+            committed.notified().await;
+            cancel.send(()).unwrap();
+        }
+    );
+    assert_eq!(outcome, Ok(ToolOutcome::Interrupted));
+    assert_eq!(
+        store.cancel_pending(&run, &key).await,
+        Err(JobError::InvalidState)
+    );
+    drop(adapter);
     drop(store);
 
     // Crash after the effect but before its acknowledgement reaches Mira.
@@ -373,6 +521,14 @@ async fn exercise() {
         store.dispatch(&run, &key, permitted).await,
         Err(JobError::InvalidState)
     ));
+    assert!(matches!(
+        store
+            .dispatch_approved(&run, &key, &approval, permitted)
+            .await,
+        Err(JobError::InvalidState)
+    ));
+    let left = store.remaining(&run).await.unwrap().unwrap();
+    assert!(left.pending.is_none() && left.calls == 0);
     assert_eq!(
         reconcile(&store, &run, &key, &43u16.to_be_bytes()).await,
         Err(JobError::IdempotencyConflict)

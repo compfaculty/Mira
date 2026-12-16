@@ -4,7 +4,7 @@ Updated 2026-12-16.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. Typed tools and cancellation are next. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) passed isolated recovery checks. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -834,6 +834,35 @@ git diff --exit-code -- Cargo.lock
 timeout 300 cargo test --locked --offline -j 3 -p mira-execution --features surrealdb --test surreal_restart -- --ignored --test-threads=1
 ```
 
+## M5-02 typed tools and cancellation
+
+On 2026-12-16 the [typed runtime](../docs/specs/execution.md#m5-02-typed-tools-and-cancellation) passed the [framework checks](../crates/mira-execution/tests/surreal_restart/runtime.rs) within the live policy test. They cover strict decoding, version mismatch, grant withdrawal, cancellation, supervisor loss, timeout, backpressure, malformed receipts and successful completion without replay. Review identified an unbounded cancellation path. Admission now precedes database writes and early cancellation checks the exact protected turn.
+
+The [isolated Infinity run](../docs/research/infinity-report.md#m5-02-typed-tools-and-cancellation) verified the durable mock budget, completion, cancellation before approval and cancellation after a destination commit. The original receipt was reconciled after restart. An interrupted provider stream retained its full hold. The experiment remains isolated and uses no production provider.
+
+The workspace passed 56 tests with the separate shutdown fixture ignored. The execution feature suite passed 21 tests and all four restart tests passed in a network-disabled Linux ARM64 container. The isolated default and durable profiles passed 12 and 13 tests respectively. The live Infinity test passed separately. Both manifests and lockfiles were unchanged. No Infinity or RAP appeared in the workspace normal or build graph. Formatting, doc checks and Clippy passed. The container used the cached Clippy archive verified against the Rust 1.100.0 manifest. Cargo audit, deny and vet remain unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --features mira-execution/surrealdb --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy -p mira-execution --all-targets --features surrealdb --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+git diff --exit-code -- Cargo.toml Cargo.lock experiments/infinity-local/{Cargo.toml,Cargo.lock}
+git diff --check
+# Network-isolated container with MIRA_EXECUTION_SURREAL_BINARY set
+timeout 300 cargo test --locked --offline -j 3 -p mira-execution --features surrealdb --test surreal_restart -- --ignored --test-threads=1
+cd experiments/infinity-local
+timeout 360 cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+timeout 300 cargo test --locked --offline -j 3 --test local
+timeout 300 cargo test --locked --offline -j 3 --features durable --test local
+timeout 240 cargo clippy --locked --offline -j 3 --tests --features durable -- -D warnings
+timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -876,3 +905,4 @@ timeout 300 cargo test --locked --offline -j 3 -p mira-execution --features surr
 | 2026-12-16 | M5-01c durable Infinity checkpoint | [Recovery and cancellation](#m5-01c-durable-infinity-checkpoint) | Pending action and receipt recovered. M5-01d next. |
 | 2026-12-16 | M5-01d provider budgets and approvals | [Policy verification](#m5-01d-provider-budgets-and-approvals) | Local spike verified. Persist policy state in M5-02. |
 | 2026-12-16 | M5-02 durable policy | [Store verification](#m5-02-durable-policy) | Local recovery verified. Integrate typed tools and cancellation next. |
+| 2026-12-16 | M5-02 typed tools and cancellation | [Runtime verification](#m5-02-typed-tools-and-cancellation) | Local checks passed. Production Infinity integration remains deferred. |
