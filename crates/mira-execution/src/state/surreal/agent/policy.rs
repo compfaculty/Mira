@@ -1,4 +1,7 @@
 //! Trusted host policy. Never accept limits, prices, grant metadata or scope from a model.
+mod response;
+pub use response::*;
+
 use super::super::row::datetime;
 use super::*;
 use std::time::SystemTime;
@@ -102,6 +105,20 @@ struct Call {
     credit_cap: u32,
     output_tokens: Option<u32>,
     charged: Option<u32>,
+    request_binding: Option<Bytes>,
+}
+
+impl Call {
+    fn binding(&self) -> Option<&[u8]> {
+        self.request_binding.as_ref().map(|bytes| &bytes[..])
+    }
+
+    fn matches(&self, request: &ProviderCall) -> bool {
+        self.profile == request.profile.as_str()
+            && self.input_tokens == request.input_tokens
+            && self.output_cap == request.output_cap
+            && self.credit_cap == request.credit_cap
+    }
 }
 
 async fn budget(tx: &Tx, id: &RecordId) -> ResultInTx<Option<Budget>> {
@@ -119,7 +136,7 @@ async fn budget(tx: &Tx, id: &RecordId) -> ResultInTx<Option<Budget>> {
 async fn call(tx: &Tx, id: &RecordId) -> ResultInTx<Option<Call>> {
     fetch(
         tx.query(
-            "SELECT profile, input_tokens, output_cap, credit_cap, output_tokens, charged
+            "SELECT profile, input_tokens, output_cap, credit_cap, output_tokens, charged, request_binding
             FROM ONLY $request",
         )
         .bind(("request", id.clone())),
@@ -149,11 +166,35 @@ impl SurrealTurnStore {
         limits: RunLimits,
         request: &ProviderCall,
     ) -> Result<Deduplication<()>, JobError> {
+        self.reserve_bound(run, limits, request, None).await
+    }
+
+    /// Reserve a recoverable call. Only Inserted permits a single provider send.
+    /// Bind the normalized request before dispatch, including the model settings.
+    pub async fn reserve_request(
+        &self,
+        run: &AgentRun,
+        limits: RunLimits,
+        request: &ProviderCall,
+        binding: &[u8],
+    ) -> Result<Deduplication<()>, JobError> {
+        response::validate_binding(binding)?;
+        self.reserve_bound(run, limits, request, Some(binding))
+            .await
+    }
+
+    async fn reserve_bound(
+        &self,
+        run: &AgentRun,
+        limits: RunLimits,
+        request: &ProviderCall,
+        binding: Option<&[u8]>,
+    ) -> Result<Deduplication<()>, JobError> {
         let tokens = request.reserved_tokens()?;
         self.storage
             .retry(|| async {
                 let tx = self.storage.db.clone().begin().await?;
-                let result = admit(&tx, run, limits, request, tokens).await;
+                let result = admit(&tx, run, limits, request, tokens, binding).await;
                 finish(tx, result).await
             })
             .await
@@ -169,7 +210,7 @@ impl SurrealTurnStore {
         self.storage
             .retry(|| async {
                 let tx = self.storage.db.clone().begin().await?;
-                let result = settle(&tx, run, key, usage).await;
+                let result = settle(&tx, run, key, usage, None).await;
                 finish(tx, result).await
             })
             .await
@@ -246,6 +287,7 @@ async fn admit(
     limits: RunLimits,
     request: &ProviderCall,
     tokens: u32,
+    binding: Option<&[u8]>,
 ) -> ResultInTx<Deduplication<()>> {
     let account = run.policy_id("mira_agent_budget", None);
     let id = run.policy_id("mira_agent_call", Some(&request.key));
@@ -257,12 +299,7 @@ async fn admit(
         return Err(JobError::InvalidPolicy.into());
     }
     if let Some(old) = call(tx, &id).await? {
-        return if current.is_some()
-            && old.profile == request.profile.as_str()
-            && old.input_tokens == request.input_tokens
-            && old.output_cap == request.output_cap
-            && old.credit_cap == request.credit_cap
-        {
+        return if current.is_some() && old.matches(request) && old.binding() == binding {
             Ok(Deduplication::Existing(()))
         } else {
             Err(JobError::IdempotencyConflict.into())
@@ -321,7 +358,7 @@ async fn admit(
     }
     create(
         tx,
-        id,
+        id.clone(),
         object! {
             profile: request.profile.as_str(),
             input_tokens: request.input_tokens,
@@ -330,6 +367,19 @@ async fn admit(
         },
     )
     .await?;
+    if let Some(binding) = binding {
+        // Verify the server retained the binding before releasing admission.
+        let saved: Vec<Bytes> = fetch(
+            tx.query("UPDATE $target SET request_binding = $binding RETURN VALUE request_binding")
+                .bind(("target", id))
+                .bind(("binding", Bytes::from(binding.to_vec()))),
+            0,
+        )
+        .await?;
+        if !matches!(saved.as_slice(), [value] if &value[..] == binding) {
+            return Err(JobError::StoreUnavailable.into());
+        }
+    }
     Ok(Deduplication::Inserted(()))
 }
 
@@ -338,9 +388,15 @@ async fn settle(
     run: &AgentRun,
     key: &EnqueueKey,
     usage: Usage,
+    request: Option<(&ProviderCall, &[u8])>,
 ) -> ResultInTx<Deduplication<()>> {
     let id = run.policy_id("mira_agent_call", Some(key));
     let old = call(tx, &id).await?.ok_or(JobError::NotFound)?;
+    if request.map(|(_, binding)| binding) != old.binding()
+        || request.is_some_and(|(request, _)| !old.matches(request))
+    {
+        return Err(JobError::IdempotencyConflict.into());
+    }
     if old.output_tokens.is_some() || old.charged.is_some() {
         return if old.input_tokens == usage.input_tokens
             && old.output_tokens == Some(usage.output_tokens)

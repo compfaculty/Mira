@@ -83,22 +83,84 @@ impl CompletionModel for DurableModel {
         let (run, key) = self.admission.take(&request)?;
         let (input, cap) = bounds(&mut request)?;
         let call = terms(key, input, cap);
-        let reservation = self.store.reserve_call(run, LIMITS, &call).await;
+        let binding = serde_json::to_vec(&request).map_err(|_| denied())?;
+        let reservation = self
+            .store
+            .reserve_request(run, LIMITS, &call, &binding)
+            .await;
         if reservation != Ok(Deduplication::Inserted(())) {
             return Err(denied());
         }
         let (response, report) = verified(&self.model, request, input, cap).await?;
-        let charge = Charge {
-            input_tokens: call.input_tokens,
-            output_tokens: report.output_tokens as u32,
-            credits: (input + 2 * report.output_tokens) as u32,
-        };
+        let bytes = serde_json::to_vec(&(1u8, &response)).map_err(|_| denied())?;
+        if bytes.len() > CONTEXT {
+            return Err(denied());
+        }
         self.store
-            .settle_call(run, &call.key, charge)
+            .settle_response(run, &call, &binding, charge(report), &bytes)
             .await
             .map_err(|_| denied())?;
-        Ok(response)
+        Ok(release(response))
     }
+}
+
+fn charge(report: Usage) -> Charge {
+    Charge {
+        input_tokens: report.input_tokens as u32,
+        output_tokens: report.output_tokens as u32,
+        credits: (report.input_tokens + 2 * report.output_tokens) as u32,
+    }
+}
+
+// No provider handle or fallback. Recompute all terms from the host's
+// reconstructed request and validate the saved chunks before releasing any.
+#[derive(Clone)]
+pub struct ReplayModel {
+    pub store: Arc<SurrealTurnStore>,
+    pub admission: Admission,
+}
+
+#[async_trait]
+impl CompletionModel for ReplayModel {
+    async fn stream(&self, mut request: CompletionRequest) -> Result<ModelStream, CompletionError> {
+        let (run, key) = self.admission.take(&request)?;
+        let (input, cap) = bounds(&mut request)?;
+        let call = terms(key, input, cap);
+        let binding = serde_json::to_vec(&request).map_err(|_| denied())?;
+        let saved = self
+            .store
+            .recover_response(run, &call, &binding)
+            .await
+            .map_err(|_| denied())?;
+        decode(&saved.bytes, saved.usage, input, cap)
+    }
+}
+
+fn decode(
+    bytes: &[u8],
+    expected: Charge,
+    input: u64,
+    cap: u64,
+) -> Result<ModelStream, CompletionError> {
+    if bytes.len() > CONTEXT {
+        return Err(denied());
+    }
+    let (version, chunks): (u8, Vec<StreamChunk>) =
+        serde_json::from_slice(bytes).map_err(|_| denied())?;
+    if version != 1 {
+        return Err(denied());
+    }
+    let mut checked = CheckedChunks::default();
+    let mut chunks = chunks.into_iter();
+    while let Some(chunk) = chunks.next() {
+        if let Some(report) = checked.push(chunk, input, cap)? {
+            if chunks.len() != 0 || charge(report) != expected {
+                return Err(denied());
+            }
+            return Ok(release(checked.chunks));
+        }
+    }
+    Err(denied())
 }
 
 pub async fn cancel_provider(store: Arc<SurrealTurnStore>) -> AgentRun {
@@ -136,7 +198,7 @@ pub fn report(request: &CompletionRequest) -> Usage {
     usage(request, encoded_size(&call).unwrap())
 }
 
-pub async fn reject_replays(
+pub async fn check_recovery(
     store: Arc<SurrealTurnStore>,
     run: &AgentRun,
     requests: [CompletionRequest; 2],
@@ -144,6 +206,10 @@ pub async fn reject_replays(
     let admission = Admission::default();
     admission.bind(run).unwrap();
     let (model, mut control) = mock_model();
+    let replay = ReplayModel {
+        store: store.clone(),
+        admission: admission.clone(),
+    };
     let provider = DurableModel {
         model,
         store,
@@ -155,18 +221,44 @@ pub async fn reject_replays(
     {
         let (input, cap) = bounds(&mut request).unwrap();
         let call = terms(EnqueueKey::new(key).unwrap(), input, cap);
+        let last = request.chat_history.last().unwrap().clone();
+        admission.allow(key, last.clone()).unwrap();
+        let recovered = replay.stream(request.clone()).await;
+        if key == "input-3" {
+            assert!(recovered.is_err());
+        } else {
+            let mut chunks = recovered.unwrap();
+            let expected_text = if key == "result-1" { "42" } else { "confirmed" };
+            assert!(
+                matches!(chunks.next().await,Some(Ok(StreamChunk::Text(text))) if text == expected_text)
+            );
+            assert!(matches!(
+                chunks.next().await,
+                Some(Ok(StreamChunk::Final(_)))
+            ));
+            assert!(chunks.next().await.is_none());
+
+            // Same serialized size and final message, different earlier history.
+            let mut changed = request.clone();
+            assert_eq!(changed.chat_history[0], Message::user("double 21"));
+            changed.chat_history[0] = Message::user("double 22");
+            assert_eq!(encoded_size(&changed).unwrap(), input);
+            admission.allow(key, last.clone()).unwrap();
+            assert!(replay.stream(changed).await.is_err());
+        }
         let expected = if key == "input-3" {
             Err(mira_execution::JobError::LimitExceeded)
         } else {
             Ok(Deduplication::Existing(()))
         };
         assert_eq!(
-            provider.store.reserve_call(run, LIMITS, &call).await,
+            provider
+                .store
+                .reserve_request(run, LIMITS, &call, &serde_json::to_vec(&request).unwrap())
+                .await,
             expected
         );
-        admission
-            .allow(key, request.chat_history.last().unwrap().clone())
-            .unwrap();
+        admission.allow(key, last).unwrap();
         assert!(provider.stream(request).await.is_err());
         assert!(control.try_next_request().is_none());
     }
@@ -194,4 +286,42 @@ fn admission_is_bound_once_and_cannot_be_reused_or_overwritten() {
     admission.allow("second", Message::user("changed")).unwrap();
     assert!(clone.take(&request()).is_err());
     assert!(admission.take(&request()).is_err());
+}
+
+#[test]
+fn recovery_validates_complete_response_before_releasing_chunks() {
+    let report = usage(&request(), 2);
+    let charge = charge(report);
+    let input = report.input_tokens;
+    let text = StreamChunk::Text("ok".into());
+    let end = StreamChunk::Final(infinity_provider_protocol::FinalResponse {
+        usage: Some(report),
+    });
+    let encode =
+        |version: u8, chunks: &[StreamChunk]| serde_json::to_vec(&(version, chunks)).unwrap();
+    let valid = encode(1, &[text.clone(), end.clone()]);
+    assert!(decode(&valid, charge, input, 2).is_ok());
+    assert!(
+        decode(
+            &valid,
+            Charge {
+                credits: 1,
+                ..charge
+            },
+            input,
+            2
+        )
+        .is_err()
+    );
+    assert!(decode(&valid, charge, input, 1).is_err());
+    for invalid in [
+        vec![0; CONTEXT + 1],
+        b"{".to_vec(),
+        encode(2, &[text.clone(), end.clone()]),
+        encode(1, std::slice::from_ref(&text)),
+        encode(1, &[StreamChunk::Text("x".into()), end.clone()]),
+        encode(1, &[text.clone(), end.clone(), text]),
+    ] {
+        assert!(decode(&invalid, charge, input, 2).is_err());
+    }
 }

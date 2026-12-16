@@ -224,7 +224,29 @@ async fn live_policy_recovery() {
             .await,
         Err(JobError::LimitExceeded)
     );
+    // Verify existing accounting works before upgrading the live database.
+    let owner = server.owner().await;
+    for _ in 0..2 {
+        owner
+            .query(AGENT_RESPONSE_SCHEMA_V1)
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+    drop(owner);
+    assert!(matches!(
+        store.recover_response(&run, &first, b"request").await,
+        Err(JobError::IdempotencyConflict)
+    ));
+    assert_eq!(
+        store
+            .settle_response(&run, &first, b"request", USAGE, b"retroactive")
+            .await,
+        Err(JobError::IdempotencyConflict)
+    );
     drop(store);
+    responses(&mut server).await;
     approvals(&mut server, &run).await;
     runtime_tests::exercise(&connect(&server).await).await;
 }
@@ -355,3 +377,107 @@ async fn approvals(server: &mut Server, run: &AgentRun) {
 
 #[path = "runtime.rs"]
 mod runtime_tests;
+
+async fn responses(server: &mut Server) {
+    let store = connect(server).await;
+    let run = AgentRun::new("tenant", "operator", "response").unwrap();
+    let call = request("round");
+    let binding = b"request";
+    let bytes = b"validated response";
+    assert_eq!(
+        store.reserve_request(&run, LIMITS, &call, binding).await,
+        Ok(Inserted(()))
+    );
+    let held = store.remaining(&run).await.unwrap().unwrap();
+    assert_eq!(
+        store.reserve_request(&run, LIMITS, &call, b"changed").await,
+        Err(JobError::IdempotencyConflict)
+    );
+    assert_eq!(
+        store
+            .settle_response(&run, &call, b"changed", USAGE, bytes)
+            .await,
+        Err(JobError::IdempotencyConflict)
+    );
+    assert_eq!(
+        store.settle_call(&run, &call.key, USAGE).await,
+        Err(JobError::IdempotencyConflict)
+    );
+    assert!(store.remaining(&run).await.unwrap().as_ref() == Some(&held));
+    let owner = server.owner().await;
+    // A failed final write must restore both the call and the budget.
+    owner.query("DEFINE EVENT reject_response ON mira_agent_response WHEN $event = 'CREATE' THEN { THROW 'injected'; }")
+        .await.unwrap().check().unwrap();
+    assert_eq!(
+        store
+            .settle_response(&run, &call, binding, USAGE, bytes)
+            .await,
+        Err(JobError::StoreUnavailable)
+    );
+    assert!(store.remaining(&run).await.unwrap().as_ref() == Some(&held));
+    assert!(matches!(
+        store.recover_response(&run, &call, binding).await,
+        Err(JobError::InvalidState)
+    ));
+    owner
+        .query("REMOVE EVENT reject_response ON mira_agent_response")
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    drop(owner);
+    let other = connect(server).await;
+    one_insert(tokio::join!(
+        store.settle_response(&run, &call, binding, USAGE, bytes),
+        other.settle_response(&run, &call, binding, USAGE, bytes),
+    ));
+    drop((store, other));
+
+    let store = restart(server).await;
+    let saved = store.recover_response(&run, &call, binding).await.unwrap();
+    assert_eq!(saved.bytes, bytes);
+    assert_eq!(saved.usage, USAGE);
+    assert_eq!(
+        store
+            .settle_response(&run, &call, binding, USAGE, bytes)
+            .await,
+        Ok(Existing(()))
+    );
+    assert_eq!(
+        store
+            .settle_response(&run, &call, binding, USAGE, b"changed")
+            .await,
+        Err(JobError::IdempotencyConflict)
+    );
+    assert_eq!(
+        store
+            .settle_response(&run, &call, b"changed", USAGE, bytes)
+            .await,
+        Err(JobError::IdempotencyConflict)
+    );
+    assert!(matches!(
+        store.recover_response(&run, &call, b"changed").await,
+        Err(JobError::IdempotencyConflict)
+    ));
+    let changed = ProviderCall {
+        profile: EnqueueKey::new("other").unwrap(),
+        ..request("round")
+    };
+    assert!(matches!(
+        store.recover_response(&run, &changed, binding).await,
+        Err(JobError::IdempotencyConflict)
+    ));
+    for wrong in [
+        AgentRun::new("other", "operator", "response").unwrap(),
+        AgentRun::new("tenant", "other", "response").unwrap(),
+        AgentRun::new("tenant", "operator", "other").unwrap(),
+    ] {
+        assert!(matches!(
+            store.recover_response(&wrong, &call, binding).await,
+            Err(JobError::NotFound)
+        ));
+    }
+    let left = store.remaining(&run).await.unwrap().unwrap();
+    assert!(left.pending.is_none());
+    assert_eq!((left.tokens, left.credits, left.calls), (10, 7, 1));
+}

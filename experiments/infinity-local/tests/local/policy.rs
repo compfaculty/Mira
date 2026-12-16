@@ -149,7 +149,7 @@ impl CompletionModel for Metered {
             .unwrap()
             .settle(id, usage)
             .map_err(|_| denied())?;
-        Ok(response)
+        Ok(release(response))
     }
 }
 
@@ -166,43 +166,65 @@ fn bounds(request: &mut CompletionRequest) -> Result<(u64, u64), CompletionError
     Ok((input, cap))
 }
 
+fn release(chunks: Vec<StreamChunk>) -> ModelStream {
+    Box::pin(stream::iter(chunks.into_iter().map(Ok)))
+}
+
+#[derive(Default)]
+struct CheckedChunks {
+    chunks: Vec<StreamChunk>,
+    output: u64,
+}
+
+impl CheckedChunks {
+    fn push(
+        &mut self,
+        chunk: StreamChunk,
+        input: u64,
+        cap: u64,
+    ) -> Result<Option<Usage>, CompletionError> {
+        let size = match &chunk {
+            StreamChunk::Final(response) => {
+                let usage = response.usage.ok_or_else(denied)?;
+                if usage.output_tokens != self.output
+                    || self.output == 0
+                    || usage.input_tokens != input
+                    || usage.cached_input_tokens != 0
+                    || input.checked_add(self.output) != Some(usage.total_tokens)
+                {
+                    return Err(denied());
+                }
+                self.chunks.push(chunk);
+                return Ok(Some(usage));
+            }
+            StreamChunk::Text(text) => text.len() as u64,
+            StreamChunk::ToolCall(call) => encoded_size(call)?,
+            _ => return Err(denied()),
+        };
+        self.output = self.output.checked_add(size).ok_or_else(denied)?;
+        if self.output > cap || self.chunks.len() >= MAX_CHUNKS {
+            return Err(denied());
+        }
+        self.chunks.push(chunk);
+        Ok(None)
+    }
+}
+
 async fn verified(
     model: &MockCompletionModel,
     request: CompletionRequest,
     input: u64,
     cap: u64,
-) -> Result<(ModelStream, Usage), CompletionError> {
+) -> Result<(Vec<StreamChunk>, Usage), CompletionError> {
     // Infinity may dispatch a tool as soon as the ToolCall chunk arrives.
     // Release this small response only after validating its final usage.
     timeout(Duration::from_secs(2), async {
         let mut incoming = model.stream(request).await?;
-        let mut chunks = Vec::new();
-        let mut output = 0u64;
+        let mut checked = CheckedChunks::default();
         while let Some(chunk) = incoming.next().await {
-            let chunk = chunk?;
-            let size = match &chunk {
-                StreamChunk::Final(response) => {
-                    let usage = response.usage.ok_or_else(denied)?;
-                    if usage.output_tokens != output
-                        || output == 0
-                        || usage.input_tokens != input
-                        || usage.cached_input_tokens != 0
-                        || input.checked_add(output) != Some(usage.total_tokens)
-                    {
-                        return Err(denied());
-                    }
-                    chunks.push(Ok(chunk));
-                    return Ok((Box::pin(stream::iter(chunks)) as ModelStream, usage));
-                }
-                StreamChunk::Text(text) => text.len() as u64,
-                StreamChunk::ToolCall(call) => encoded_size(call)?,
-                _ => return Err(denied()),
-            };
-            output = output.checked_add(size).ok_or_else(denied)?;
-            if output > cap || chunks.len() >= MAX_CHUNKS {
-                return Err(denied());
+            if let Some(usage) = checked.push(chunk?, input, cap)? {
+                return Ok((checked.chunks, usage));
             }
-            chunks.push(Ok(chunk));
         }
         Err(denied())
     })

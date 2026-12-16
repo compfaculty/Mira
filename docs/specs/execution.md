@@ -89,11 +89,21 @@ Apply [0004_agent_policy](../../crates/mira-execution/migrations/0004_agent_poli
 
 ### Provider admission
 
-The host authenticates and authorizes the tenant, principal and run on every operation. Use a stable host-generated call key per logical request. Preserve the request mapping, versioned provider profile and independent usage evidence for reconciliation. The store retains counts and profile identity only. The first successful reservation fixes the run's token, integer credit and call limits across all profiles.
+The host authenticates and authorizes the tenant, principal and run on every operation. Use a stable host-generated call key per logical request. Preserve the request mapping, versioned provider profile and independent usage evidence for reconciliation. The usage-only API retains counts and profile identity. Opt into [response recovery](#response-recovery) for calls whose results must survive a restart. The first successful reservation fixes the run's token, integer credit and call limits across all profiles.
 
 1. Before sending a request, call `reserve_call` with exact input tokens, the enforced output cap and a conservative maximum price in host-defined credits. All three must be positive and the token sum must fit in a `u32`. Only `Inserted` permits one send. Identical retries return `Existing` even after settlement. Changed terms conflict.
 2. A pending call holds the full amount and blocks other calls. Check `remaining` after a restart or timeout. Cancellation, missing metadata and ambiguous delivery leave the hold intact. Never resend on the strength of an unknown result.
 3. Call `settle_call` only after verifying the provider receipt against the request, actual output and pricing profile. The store requires equal input counts and positive output and charges within the reservation. It refunds unused tokens and credits once. Each admission permanently spends one call. Repeated identical usage returns `Existing`. Conflicting settlement fails. If the host cannot establish usage, the run stays blocked.
+
+### Response recovery
+
+Apply [0005_agent_responses](../../crates/mira-execution/migrations/0005_agent_responses.surql) after 0004 with the migration identity. Drain older writers or isolate them from these runs before enabling recovery. Earlier binaries can settle a bound call without saving its response. For rollback, stop new admissions and finish or reconcile bound calls with the compatible worker. Keep response rows, call bindings, budgets and checkpoints together through backup, restore and the entire redelivery window. Usage-only calls continue to work on 0004 and cannot be upgraded retroactively.
+
+1. The trusted host authorizes the tenant, principal, run and operation, preserves the input identity and reconstructs the normalized request deterministically. Pass a stable binding covering the complete request and settings to `reserve_request`. Only `Inserted` authorizes one provider request. Use the same key and binding after any ambiguous result.
+2. Validate the complete bounded stream and usage before releasing any output. `settle_response` commits the refund, final usage and opaque response in one transaction. Binding and response must each be nonempty and together fit in 1 MiB. Reserve enough space for the encoded response. An identical retry returns `Existing`. A different binding, response, usage or call profile conflicts. A failed write leaves the reservation pending unless the transaction already committed.
+3. Check for an existing turn before rebuilding a missing checkpoint. With the original scope, key, terms and binding, use read-only `recover_response` and verify the format, contents and usage before replay. Keep all ordinary tool validation, approval and dispatch checks. A returned response is never permission to run a tool. Missing, corrupt or incompatible evidence requires reconciliation. Never use a new key or contact the provider to fill the gap.
+
+Treat bindings and responses as sensitive data. The store persists supplied bytes without encryption at the application layer. Keep secrets out of them, restrict database and backup access and define retention before activation. The isolated mock uses full synthetic request bytes and versioned JSON chunks. A host can supply a stable cryptographic digest of a canonical request as its binding if it can reconstruct the request independently.
 
 ### Tool approval
 

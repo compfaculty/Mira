@@ -4,7 +4,7 @@ Updated 2026-12-16.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. [Settled response recovery](#m5-02-settled-response-recovery) rebuilt a missing checkpoint without a provider request. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -889,6 +889,36 @@ timeout 240 cargo clippy --locked --offline -j 3 --tests --features durable -- -
 timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
 ```
 
+## M5-02 settled response recovery
+
+On 2026-12-16 the new regression first timed out waiting for a settled tool call after checkpoint loss. With [response recovery](../docs/specs/execution.md#response-recovery), the [isolated Infinity run](../docs/research/infinity-report.md#m5-02-settled-response-recovery) passed across five hard database restarts. The test discarded the in-memory turn before persistence and rebuilt it from trusted redelivery data and retained chunks without a provider handle. The original charge remained unchanged. Later text rounds also replayed from storage.
+
+The framework restart suite exercised usage-only operation on 0004, repeated migration to 0005, rollback on response insertion failure, concurrent settlement, scope isolation and conflicting replay. Independent review prompted binding at reservation, rejection of usage-only settlement for bound calls and rollout guidance for older workers. The experiment rejects malformed or trailing chunks, inconsistent usage and same-length request changes.
+
+The workspace passed 56 tests with the separate shutdown fixture ignored. Execution passed 22 feature tests and all four live tests. The isolated default and durable suites passed 12 and 15 tests respectively. Live Infinity recovery passed separately. Formatting, Clippy and doc checks passed. The workspace normal and build graph excludes Infinity and RAP. Both manifests and lockfiles were unchanged. Cargo audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2 response_and_binding_share_a_nonempty_bounded_envelope
+cargo test -p mira-execution --features surrealdb --locked --offline -j 2
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --features mira-execution/surrealdb --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo clippy -p mira-execution --all-targets --features surrealdb --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+git diff --exit-code -- Cargo.toml Cargo.lock experiments/infinity-local/{Cargo.toml,Cargo.lock}
+git diff --check
+# Network-disabled Linux ARM64 fixture with MIRA_EXECUTION_SURREAL_BINARY set
+timeout 300 cargo test --locked --offline -j 3 -p mira-execution --features surrealdb --test surreal_restart -- --ignored --test-threads=1
+cd experiments/infinity-local
+timeout 360 cargo test --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+timeout 300 cargo test --locked --offline -j 3 --test local
+timeout 300 cargo test --locked --offline -j 3 --features durable --test local
+timeout 240 cargo clippy --locked --offline -j 3 --tests --features durable -- -D warnings
+timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -933,3 +963,4 @@ timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
 | 2026-12-16 | M5-02 durable policy | [Store verification](#m5-02-durable-policy) | Local recovery verified. Integrate typed tools and cancellation next. |
 | 2026-12-16 | M5-02 typed tools and cancellation | [Runtime verification](#m5-02-typed-tools-and-cancellation) | Local checks passed. Production Infinity integration remains deferred. |
 | 2026-12-16 | M5-02 restored provider accounting | [Recovery evidence](#m5-02-restored-provider-accounting) | Three rounds shared one budget. Cover response loss after settlement next. |
+| 2026-12-16 | M5-02 settled response recovery | [Recovery evidence](#m5-02-settled-response-recovery) | Missing tool checkpoint rebuilt locally. Ambiguous pre-settlement outcomes remain open. |

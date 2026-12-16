@@ -1,10 +1,10 @@
 //! One root thread, three provider rounds and one asynchronous tool call. No production provider.
-use super::policy::durable_model::{Admission, DurableModel, LIMITS, report};
+use super::policy::durable_model::{Admission, DurableModel, LIMITS, ReplayModel, report};
 use super::server::{Server, TIMEOUT};
 use super::*;
 use infinity_agent_core::system::{NoRapHttp, local::LaunchingSystem};
 use mira_execution::surreal::agent::{
-    AGENT_POLICY_SCHEMA_V1, Approval,
+    AGENT_POLICY_SCHEMA_V1, AGENT_RESPONSE_SCHEMA_V1, Approval,
     runtime::{ApprovedTool, ToolAdapter, ToolOutcome},
 };
 use mira_execution::{
@@ -102,10 +102,22 @@ struct Pending {
 async fn prepare(
     slots: &Arc<Semaphore>,
     store: Option<Arc<SurrealTurnStore>>,
+    resume: Option<&AgentRun>,
 ) -> Result<(Pending, AgentTurn), TryAcquireError> {
     let permit = slots.clone().try_acquire_owned()?;
     let admission = Admission::default();
-    let (model, mut control) = if let Some(storage) = &store {
+    let (model, control) = if let Some(scope) = resume {
+        assert_eq!(&scope.scope()[..2], &[TENANT, PRINCIPAL]);
+        let storage = store.as_ref().unwrap();
+        assert!(storage.latest(scope).await.unwrap().is_none());
+        (
+            static_model(ReplayModel {
+                store: storage.clone(),
+                admission: admission.clone(),
+            }),
+            None,
+        )
+    } else if let Some(storage) = &store {
         let (model, control) = mock_model();
         (
             static_model(DurableModel {
@@ -113,10 +125,11 @@ async fn prepare(
                 store: storage.clone(),
                 admission: admission.clone(),
             }),
-            control,
+            Some(control),
         )
     } else {
-        model()
+        let (model, control) = model();
+        (model, Some(control))
     };
     let history = InMemoryConversationStore::new();
     let state = InMemoryStateStore::new();
@@ -129,7 +142,27 @@ async fn prepare(
         .without_builtin_tools()
         .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
         .start();
-    let mut thread = system.thread_builder().launch().await;
+    let mut thread = if let Some(scope) = resume {
+        // Rebuild the root solely from trusted redelivery identity. No history,
+        // model response or in-memory Infinity state survived the interruption.
+        let id: ThreadId = scope.scope()[2].into();
+        history.set_thread_info(
+            &id,
+            ThreadInfo {
+                root_thread_id: id.clone(),
+                parent_thread_id: None,
+                spawn_message_order: None,
+                spawn_tool_call_id: None,
+                closed: false,
+                is_subscription_event: false,
+                is_compaction: false,
+                fresh_context: false,
+            },
+        );
+        system.thread_handle(&id).await.unwrap().unwrap()
+    } else {
+        system.thread_builder().launch().await
+    };
     let id = thread.thread_id().to_owned();
     let run = AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap();
     if store.is_some() {
@@ -143,23 +176,32 @@ async fn prepare(
         .send(InputMessage::user_text(id.clone(), TEXT), INPUT)
         .await
         .unwrap();
-    let request = timeout(TIMEOUT, control.next_request())
-        .await
-        .expect("initial provider request");
-    assert_eq!(request.tools.len(), 1);
-    assert_eq!(request.tools[0].name, ACTION);
-    control.send_tool_call(CALL, ACTION, json!({"value":21}));
-    if let Some(store) = &store {
-        let held = store.remaining(&run).await.unwrap().unwrap();
-        assert!(held.pending.is_some());
-        assert_eq!(held.calls, 2);
-        control.finish_with_usage(Some(report(&request)));
+    let request = if let Some(mut control) = control {
+        let request = timeout(TIMEOUT, control.next_request())
+            .await
+            .expect("initial provider request");
+        assert_eq!(request.tools.len(), 1);
+        assert_eq!(request.tools[0].name, ACTION);
+        control.send_tool_call(CALL, ACTION, json!({"value":21}));
+        if let Some(store) = &store {
+            let held = store.remaining(&run).await.unwrap().unwrap();
+            assert!(held.pending.is_some());
+            assert_eq!(held.calls, 2);
+            control.finish_with_usage(Some(report(&request)));
+        } else {
+            control.finish();
+        }
+        assert!(control.try_next_request().is_none());
+        Some(request)
     } else {
-        control.finish();
-    }
+        None
+    };
     finish(&mut thread).await;
-    let (call, argument) = rx.recv().await.unwrap();
-    if let Some(store) = &store {
+    let (call, argument) = timeout(TIMEOUT, rx.recv())
+        .await
+        .expect("settled tool call must be recovered")
+        .unwrap();
+    if let (Some(store), Some(request)) = (&store, request) {
         let left = store.remaining(&run).await.unwrap().unwrap();
         let usage = report(&request);
         assert!(left.pending.is_none());
@@ -202,7 +244,7 @@ async fn start(
     slots: &Arc<Semaphore>,
     store: &Arc<SurrealTurnStore>,
 ) -> Result<(Pending, AgentTurn), TryAcquireError> {
-    let (pending, turn) = prepare(slots, Some(store.clone())).await?;
+    let (pending, turn) = prepare(slots, Some(store.clone()), None).await?;
     validate(&pending.run, &turn).unwrap();
     assert_eq!(
         store.reserve_for_approval(&pending.run, &turn).await,
@@ -291,7 +333,7 @@ fn recover(run: &AgentRun, turn: &AgentTurn, receipt: &[u8]) -> Result<Checkpoin
 fn inconsistent_checkpoint_never_reaches_the_runtime() {
     run(async {
         let slots = Arc::new(Semaphore::new(1));
-        let (pending, mut turn) = prepare(&slots, None).await.unwrap();
+        let (pending, mut turn) = prepare(&slots, None, None).await.unwrap();
         let scope = pending.stop().await;
         let receipt = 42u16.to_be_bytes();
         assert!(recover(&scope, &turn, &receipt).is_ok());
@@ -457,6 +499,12 @@ async fn exercise() {
         .unwrap()
         .check()
         .unwrap();
+    owner
+        .query(AGENT_RESPONSE_SCHEMA_V1)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
     drop(owner);
     let slots = Arc::new(Semaphore::new(1));
     let key = EnqueueKey::new(INPUT).unwrap();
@@ -473,8 +521,13 @@ async fn exercise() {
     store.cancel_pending(&pending.run, &key).await.unwrap();
     let cancelled = pending.stop().await;
     assert_eq!(slots.available_permits(), 1);
-    let (pending, expected) = start(&slots, &store).await.unwrap();
+    // Crash after settlement and before the host persists any checkpoint.
+    let (pending, lost) = prepare(&slots, Some(store.clone()), None).await.unwrap();
+    drop(lost);
     let run = pending.stop().await;
+    let charged = store.remaining(&run).await.unwrap().unwrap();
+    assert!(charged.pending.is_none() && charged.calls == 2);
+    assert!(store.latest(&run).await.unwrap().is_none());
     drop(store);
 
     let store = restart(&mut server).await;
@@ -485,6 +538,22 @@ async fn exercise() {
         Err(JobError::InvalidState)
     ));
     assert!(lookup(&server, &cancelled).await.is_none());
+    let store = Arc::new(store);
+    let (pending, expected) = prepare(&slots, Some(store.clone()), Some(&run))
+        .await
+        .unwrap();
+    assert!(pending.run == run);
+    validate(&run, &expected).unwrap();
+    assert_eq!(
+        store.reserve_for_approval(&run, &expected).await,
+        Ok(Deduplication::Inserted(()))
+    );
+    pending.stop().await;
+    assert!(store.remaining(&run).await.unwrap() == Some(charged));
+    assert!(lookup(&server, &run).await.is_none());
+    drop(store);
+    let store = restart(&mut server).await;
+    assert!(store.get(&run, &key).await.unwrap().unwrap().turn == expected);
     let nonce = EnqueueKey::new("operator-decision").unwrap();
     let approval = Approval {
         run: &run,
@@ -593,7 +662,7 @@ async fn exercise() {
     // Lose the worker again. A new model cannot resend a settled round or
     // exceed the cumulative run limit under a fresh delivery identity.
     let store = Arc::new(restart(&mut server).await);
-    super::policy::durable_model::reject_replays(store.clone(), &run, requests).await;
+    super::policy::durable_model::check_recovery(store.clone(), &run, requests).await;
     assert!(store.remaining(&run).await.unwrap() == Some(after));
     assert_eq!(lookup(&server, &run).await, Some(42));
 }
