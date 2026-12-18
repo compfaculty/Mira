@@ -6,19 +6,28 @@ Folio is a small server-rendered shop with customer accounts, a shopping cart an
 
 ## Run the shop
 
-Follow [database setup](../README.md#database-setup) for `mira_bookstore`. In a migration terminal supply `MIRA_MIGRATION_USER` and `MIRA_MIGRATION_PASSWORD`. For seeding only, set **distinct** 12–256 byte passwords in `MIRA_DEMO_PASSWORD` for the customer `reader` and `MIRA_STAFF_PASSWORD` for `bookseller`. Use generated values from your password manager.
+From the repository root, create your private settings file once.
 
 ```sh
-cargo run --locked -p mira-example-bookstore --features surrealdb -- migrate
-cargo run --locked -p mira-example-bookstore --features surrealdb -- seed
+python3 examples/run.py bookstore init
 ```
 
-Run seed once on a fresh database. It creates two accounts, three categories and six books in one transaction. Repeating it fails without replacing existing data.
-
-Provision the runtime record. In a separate runtime terminal provide `MIRA_DB_PASSWORD` and `MIRA_REFERENCE_TOTP_KEY`. Generate the latter once with `openssl rand -hex 32` and store it securely. Reuse it across restarts so enrolled authenticators remain readable.
+Edit **`examples/bookstore/.env`** ([template](.env.example)). Follow [database setup](../README.md#database-setup) for `mira_bookstore`. Enter the migration user's name and password in the file before running this command.
 
 ```sh
-cargo run --locked -p mira-example-bookstore --features surrealdb
+python3 examples/run.py bookstore migrate
+```
+
+For a fresh database, set distinct 12–256 byte passwords for `reader` (`MIRA_DEMO_PASSWORD`) and `bookseller` (`MIRA_STAFF_PASSWORD`) in that file. Seed once to create both accounts, three categories and six books.
+
+```sh
+python3 examples/run.py bookstore seed
+```
+
+Provision the runtime record in database setup step 3. Paste the matching service password into `MIRA_DB_PASSWORD` in the same file. Keep the generated `MIRA_REFERENCE_TOTP_KEY` across restarts to decrypt enrolled authenticator secrets. Start the server.
+
+```sh
+python3 examples/run.py bookstore serve
 ```
 
 Open [Folio on loopback](http://127.0.0.1:3000/). Use separate browser profiles for the customer and staff walkthroughs.

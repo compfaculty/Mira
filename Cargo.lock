@@ -1665,6 +1665,25 @@ name = "mira-admin"
 version = "0.1.0"
 
 [[package]]
+name = "mira-auth-cookbook"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "base64 0.22.1",
+ "hex",
+ "mira",
+ "mira-example-support",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "mira-cli"
 version = "0.1.0"
 

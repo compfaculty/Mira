@@ -28,6 +28,9 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Test example environment files
+        run: python3 -B examples/tests/test_env.py
+
       - name: Run tests
         run: cargo test --workspace --locked
 
@@ -141,10 +144,11 @@ jobs:
             --env CARGO_HOME=/cargo --env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" \
             --env CARGO_TARGET_DIR=/tmp/target --env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal \
             --workdir /source "$RUST_IMAGE" bash -euo pipefail -c '
-              examples=(-p mira-example-auth -p mira-example-bookstore --features surrealdb --locked --offline -j 2)
+              examples=(-p mira-auth-cookbook -p mira-example-auth -p mira-example-bookstore --features surrealdb --locked --offline -j 2)
               cargo test "${examples[@]}"
               cargo build "${examples[@]}"
               python3 -B examples/tests/live.py /fixtures/surreal /tmp/target/debug
+              python3 -B examples/auth/tests/live_auth.py /fixtures/surreal /tmp/target/debug
               suite=(cargo test -p mira-execution --features surrealdb --locked --offline -j 2)
               "${suite[@]}"
               "${suite[@]}" --test surreal_restart -- --ignored --test-threads=1 --format pretty --color never | tee /tmp/restarts

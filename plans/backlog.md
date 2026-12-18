@@ -38,6 +38,9 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | EX-01 | Examples | [Task REST API](../examples/rest-api/) — verified locally | [CRUD, filtering, validation and concurrent updates](status.md#runnable-examples) |
 | EX-02 | Examples | [Session auth service](../examples/auth-service/) — verified locally | [Registration, password sign-in, profile and revocation](status.md#runnable-examples) |
 | EX-03 | Examples | [Folio bookstore](../examples/bookstore/) — verified locally | [Customer checkout, simulated payments and staff administration](status.md#runnable-examples) |
+| EX-04 | Examples | [Authentication cookbook, phase 1](../examples/auth/) — verified locally | [Five runnable recipes, walkthroughs and live tests](status.md#authentication-cookbook) |
+| EX-05 | Examples | [Local example settings](../examples/README.md#local-environment-files) — verified locally | [Private templates and step-specific credentials](status.md#local-example-settings) |
+| EX-06 | Examples | [Disposable Docker Compose demos](../examples/docker/) — verified locally | [Eight startup checks and cookbook clients](status.md#docker-compose-examples) |
 | M6-01 | M6 | Quality and productivity measurements | Reproducible benchmark report |
 | M6-02 | M6 | Preview release review | Docs, risks, migration and security checks |
 

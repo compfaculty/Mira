@@ -97,29 +97,34 @@ impl RequestPolicy {
 
 // Public test vector generated with SurrealDB 4.0.1's default Argon2 settings.
 const MISSING_USER_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$8savyxHQO0zHoZ6joIkc/w$xKIkbwPKAOCcRI0tMlA/g70NH0h+HR78CA1++YaK6aQ";
-const VERIFY_PASSWORD: &str = "
+// A concurrent password reset writes the same session record. Keeping
+// verification and issuance together prevents a late session for an old hash.
+const ISSUE_SESSION: &str = "
+BEGIN;
 LET $user = (SELECT id, password_hash FROM mira_user WHERE username = $username LIMIT 1)[0];
 LET $has_hash = type::is_string($user.password_hash);
 LET $verified = crypto::argon2::compare(
     IF $has_hash { $user.password_hash } ELSE { $missing_user_hash }, $password
 );
-RETURN IF $has_hash AND $verified { $user.id } ELSE { NONE };";
-const VERIFIED_OWNER: usize = 3;
-
-const ISSUE_SESSION: &str = "
-BEGIN;
-LET $enrollment = SELECT VALUE enrollment_id FROM ONLY $factor WHERE verified_at != NONE;
-IF $enrollment != NONE AND !$totp_enabled {
-    NONE
-} ELSE {
-    LET $pending = $enrollment != NONE;
-    UPSERT ONLY $session_id SET owner = $owner, token_hash = $token_hash,
-        expires_at = time::now() + (IF $pending { 5m } ELSE { 30m }),
-        totp_enrollment_id = $enrollment, pending_attempts = IF $pending { 0 } ELSE { NONE };
-    $pending
-};
+IF $has_hash AND $verified {
+    LET $owner = $user.id;
+    LET $factor = type::record('mira_totp',record::id($owner));
+    LET $session_id = type::record('mira_session',record::id($owner));
+    LET $enrollment = SELECT VALUE enrollment_id FROM ONLY $factor WHERE verified_at != NONE;
+    IF $enrollment != NONE AND !$totp_enabled {
+        NONE
+    } ELSE {
+        LET $pending = $enrollment != NONE;
+        LET $issued = UPSERT ONLY $session_id SET owner = $owner, token_hash = $token_hash,
+            expires_at = time::now() + (IF $pending { 5m } ELSE { 30m }),
+            totp_enrollment_id = $enrollment, pending_attempts = IF $pending { 0 } ELSE { NONE }
+            RETURN VALUE id;
+        IF $issued != $session_id { THROW 'session unavailable' };
+        $pending
+    }
+} ELSE { NONE };
 COMMIT;";
-const ISSUE_DECISION: usize = 2;
+const ISSUE_DECISION: usize = 4;
 
 #[derive(Clone)]
 pub(super) struct LoginState {
@@ -323,31 +328,14 @@ async fn login(
     let totp_enabled = false;
     let _permit = state.limit_password_attempt(&input.username).await?;
 
-    let mut response = database::request(
-        state
-            .db
-            .query(VERIFY_PASSWORD)
-            .bind(("username", input.username))
-            .bind(("password", input.password))
-            .bind(("missing_user_hash", MISSING_USER_HASH)),
-    )
-    .await?
-    .check()
-    .map_err(|_| UNAVAILABLE)?;
-    let owner = response
-        .take::<Option<RecordId>>(VERIFIED_OWNER)
-        .map_err(|_| UNAVAILABLE)?
-        .ok_or(UNAUTHORIZED)?;
-    let session = RecordId::new("mira_session", owner.key.clone());
-    let factor = RecordId::new("mira_totp", owner.key.clone());
     let (token, token_hash) = state.cookies.new_token();
     let mut response = database::request(
         state
             .db
             .query(ISSUE_SESSION)
-            .bind(("session_id", session))
-            .bind(("factor", factor))
-            .bind(("owner", owner))
+            .bind(("username", input.username))
+            .bind(("password", input.password))
+            .bind(("missing_user_hash", MISSING_USER_HASH))
             .bind(("token_hash", token_hash))
             .bind(("totp_enabled", totp_enabled)),
     )

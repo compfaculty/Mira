@@ -6,6 +6,7 @@ members = [
     "crates/mira-execution",
     "examples/rest-api",
     "examples/auth-service",
+    "examples/auth",
     "examples/bookstore",
     "examples/support",
     "examples/reference-app",

@@ -52,9 +52,9 @@ class Database:
 
 
 @contextmanager
-def serve(folder, root, kind):
+def serve(folder, root, kind, *, executable=None, settings=None):
     name = "mira_" + kind
-    binary = Path(sys.argv[2]).resolve() / ("mira-example-" + kind)
+    binary = Path(sys.argv[2]).resolve() / (executable or "mira-example-" + kind)
     db = Database(name, root)
     migration, service = secrets.token_hex(20), secrets.token_hex(20)
     db.query(f"""
@@ -84,7 +84,7 @@ def serve(folder, root, kind):
         token=json.loads(body)["token"],
     )
     assert db.query("SELECT VALUE id FROM mira_user:denied;") == [[]]
-    env = {"MIRA_DB_PASSWORD": service}
+    env = {"MIRA_DB_PASSWORD": service, **(settings or {})}
     if kind == "bookstore":
         env["MIRA_REFERENCE_TOTP_KEY"] = secrets.token_hex(32)
         config["MIRA_STAFF_PASSWORD"] = secrets.token_hex(20)
@@ -275,7 +275,8 @@ def bookstore(db, config):
     print("bookstore passed", flush=True)
 
 
-def main(folder):
+@contextmanager
+def fixture(folder):
     for port in (3000, 8800):
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -306,6 +307,11 @@ def main(folder):
         folder / "db.log",
     ) as process:
         ready(process, lambda: http(8800, "GET", "/health")[0] == 200)
+        yield root
+
+
+def main(folder):
+    with fixture(folder) as root:
         with serve(folder, root, "auth") as (db, _):
             auth(db)
         with serve(folder, root, "bookstore") as (db, config):

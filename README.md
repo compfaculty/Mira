@@ -18,7 +18,11 @@ Mira aims to bring routing, persistence, authentication, administration, and bac
 
 ## Runnable examples
 
+Try the REST API with `./examples/demo rest-api`. [Docker Compose quickstart](examples/docker/) covers the bookstore and authentication demos too.
+
 Start with the [task REST API](examples/rest-api/) for a database-free service, follow the [session auth tutorial](examples/auth-service/) or run the [Folio bookstore](examples/bookstore/) to try customer checkout and two-factor administration. [Compare the examples and setup](examples/).
+
+Explore the [authentication cookbook](examples/auth/) for notebook roles, JWT rotation, account recovery, authenticator MFA and scoped API keys. Each recipe has a runnable client and live integration tests.
 
 ## Quickstart
 

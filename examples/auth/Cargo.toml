@@ -1,0 +1,54 @@
+[package]
+name = "mira-auth-cookbook"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+autobins = false
+
+[features]
+surrealdb = [
+    "dep:axum", "dep:mira", "dep:mira-example-support", "dep:surrealdb",
+    "dep:tokio", "dep:rand", "dep:hex", "dep:sha2", "dep:serde",
+    "dep:serde_json", "dep:base64", "dep:aws-lc-rs", "dep:zeroize",
+]
+
+[dependencies]
+axum = { workspace = true, features = ["json"], optional = true }
+mira = { path = "../../crates/mira", optional = true }
+mira-example-support = { path = "../support", features = ["totp"], optional = true }
+surrealdb = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["macros", "rt", "time", "fs", "io-util"], optional = true }
+rand = { version = "=0.10.4", optional = true }
+hex = { version = "=0.4.3", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.154", optional = true }
+base64 = { version = "=0.22.1", optional = true }
+aws-lc-rs = { version = "=1.19.0", default-features = false, optional = true }
+zeroize = { version = "=1.9.2", optional = true }
+
+[[bin]]
+name = "auth-rbac"
+path = "rbac/main.rs"
+required-features = ["surrealdb"]
+
+[[bin]]
+name = "auth-jwt"
+path = "jwt/main.rs"
+required-features = ["surrealdb"]
+
+[[bin]]
+name = "auth-account-recovery"
+path = "account-recovery/main.rs"
+required-features = ["surrealdb"]
+
+[[bin]]
+name = "auth-mfa"
+path = "mfa/main.rs"
+required-features = ["surrealdb"]
+
+[[bin]]
+name = "auth-api-keys"
+path = "api-keys/main.rs"
+required-features = ["surrealdb"]

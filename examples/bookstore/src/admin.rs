@@ -19,9 +19,8 @@ use mira::admin::{
 use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId};
 
 use mira_example_support::{
-    admin_digest,
     database::{HttpError, UNAVAILABLE},
-    verify_admin,
+    session_digest, verify_admin,
 };
 const UNAUTHORIZED: HttpError = (StatusCode::UNAUTHORIZED, "authentication required");
 const MOUNT: &str = "/admin";
@@ -102,7 +101,7 @@ async fn require_admin(
     mut request: Request,
     next: Next,
 ) -> Result<Response, HttpError> {
-    let token_hash = admin_digest(&request)?;
+    let token_hash = session_digest(&request)?;
     let owner = verify_admin(&state.db, token_hash.clone()).await?;
     request
         .extensions_mut()

@@ -80,11 +80,7 @@ async fn register(
             "invalid username or password length",
         ));
     }
-    const LIMITED: HttpError = (StatusCode::TOO_MANY_REQUESTS, "try again shortly");
-    let _permit = login_limit::IN_FLIGHT.try_acquire().map_err(|_| LIMITED)?;
-    if !login_limit::reserve(&db, &input.username).await? {
-        return Err(LIMITED);
-    }
+    let _permit = password_budget(&db, &input.username).await?;
     // The unique username index arbitrates simultaneous registrations.
     const CREATE: &str = "CREATE mira_user SET username=$name,
         password_hash=crypto::argon2::generate($password) RETURN VALUE id";
@@ -148,7 +144,7 @@ impl axum::extract::FromRequestParts<Db> for User {
 }
 
 #[cfg(feature = "totp")]
-pub fn admin_digest(request: &axum::extract::Request) -> Result<String, HttpError> {
+pub fn session_digest(request: &axum::extract::Request) -> Result<String, HttpError> {
     let cookies = request
         .extensions()
         .get::<sessions::SessionCookies>()
@@ -162,4 +158,17 @@ pub fn admin_digest(request: &axum::extract::Request) -> Result<String, HttpErro
 #[cfg(feature = "totp")]
 pub async fn verify_admin(db: &Db, digest: String) -> Result<RecordId, HttpError> {
     sessions::owner_for_token(db, digest, sessions::SessionAccess::Admin).await
+}
+
+/// Bound costly operations on untrusted account input.
+pub async fn password_budget(
+    db: &Db,
+    username: &str,
+) -> Result<tokio::sync::SemaphorePermit<'static>, HttpError> {
+    const LIMITED: HttpError = (StatusCode::TOO_MANY_REQUESTS, "try again shortly");
+    let permit = login_limit::IN_FLIGHT.try_acquire().map_err(|_| LIMITED)?;
+    if !login_limit::reserve(db, username).await? {
+        return Err(LIMITED);
+    }
+    Ok(permit)
 }

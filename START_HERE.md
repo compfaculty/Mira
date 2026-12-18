@@ -1,5 +1,7 @@
 # How to use Mira
 
+[Run the examples with Docker Compose](examples/docker/) without installing a local Rust toolchain.
+
 Build a small HTTP service, test it, then choose whether it needs a database or background work. You can finish the first two exercises with a local Mira checkout, Rustup, a native build toolchain and curl. The checkout pins Rust 1.100.0. The first build needs registry access unless the dependencies are already cached.
 
 | I want to… | Start here | What I'll see |
@@ -7,6 +9,7 @@ Build a small HTTP service, test it, then choose whether it needs a database or 
 | Explore complete apps | [Runnable examples](examples/) | A task REST API, session auth service and browser bookstore |
 | Try Mira without creating files in a new project | [Run the sample](#run-the-sample) | A health check on port 3000 |
 | Build my own service | [Create an app](#create-an-app), then [add two routes](docs/guides/first-route.md) | A version endpoint, path parameters and tests |
+| Learn authentication and authorization | [Authentication cookbook](examples/auth/) | Five runnable recipes with local walkthroughs and denial tests |
 | Store private records | [Work with items](docs/guides/items.md) | Sign-in, CRUD, logout and denied requests |
 | Manage records in a browser | [Use the admin](docs/guides/items.md#use-the-admin) | Password, second factor and owner checks |
 | Put the app behind HTTPS | [Supply a certificate](README.md#serve-https-with-your-certificates) or [configure a proxy](README.md#serve-behind-a-reverse-proxy) | A consistent public origin |

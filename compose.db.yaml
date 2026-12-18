@@ -1,0 +1,13 @@
+services:
+  app:
+    build:
+      args:
+        PROFILE: database
+    command: ["${EXAMPLE:-bookstore}"]
+    volumes:
+      - type: bind
+        source: ${MIRA_SURREAL_BIN:?Set MIRA_SURREAL_BIN to the verified Linux ARM64 executable}
+        target: /surreal
+        read_only: true
+        bind:
+          create_host_path: false

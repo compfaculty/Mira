@@ -1,0 +1,21 @@
+#!/bin/sh
+# Disposable demos. Run from any directory in the checkout.
+set -eu
+cd "$(dirname "$0")/.."
+case "${1:-rest-api}" in
+    rest-api)
+        exec docker compose up --build -d --wait ;;
+    bookstore|auth-service|jwt|rbac|api-keys|mfa|account-recovery)
+        export EXAMPLE="$1"
+        exec docker compose -f compose.yaml -f compose.db.yaml up --build -d --wait ;;
+    accounts)
+        exec docker compose exec -T app cat /tmp/demo/accounts ;;
+    client)
+        case "${2:-}" in
+            jwt|rbac|api-keys|mfa|account-recovery)
+                exec docker compose exec -T -e MIRA_OUTBOX=/tmp/demo/mail app python3 -B auth/client.py "$2" ;;
+            *) echo 'Specify the running recipe, for example ./examples/demo client jwt' >&2; exit 2 ;;
+        esac ;;
+    down) exec docker compose down ;;
+    *) echo 'Choose rest-api, bookstore, auth-service, jwt, rbac, api-keys, mfa, account-recovery, accounts, client or down.' >&2; exit 2 ;;
+esac

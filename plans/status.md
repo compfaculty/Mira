@@ -31,6 +31,22 @@ Updated 2026-12-18.
 - M3-02b implements the server-rendered admin boundary under approved ADR 0005. M3-02c wires the boundary into the TOTP reference and generated apps. [Verification](#m3-02c-mounted-admin-and-surrealdb-audit)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
 
+## Docker Compose examples
+
+EX-06 verified on ARM64 Docker with Compose v5.8.1. The pinned Rust image built the REST and database targets with locked fetch and network-disabled compilation. Local Compose runs passed REST task listing, the seeded Folio catalog and reader login, standalone auth readiness and all five cookbook clients. The JWT shortcut also passed registration, login, refresh and replay denial using a Git-ignored local binary path. Demo containers and networks were removed. The database executable is verified at startup and stays outside the image. Independent static review found no blocking issues. Other host architectures and hosted CI remain unverified.
+
+## Local example settings
+
+EX-05 adds [per-tutorial settings](../examples/README.md#local-environment-files) and a Python launcher for seven database-backed tutorials. All seven locked Cargo builds resolved locally. `python3 -B examples/tests/test_env.py` passed three tests covering templates, initialization, error handling and credential isolation. Git ignore rules and tutorial links passed local checks. Independent review found no blockers. Live HTTP checks used the separate disposable fixture runner.
+
+## Authentication cookbook
+
+EX-04 adds [five loopback applications](../examples/auth/) in one unpublished Cargo package. The lockfile adds only that package. The shared reference login checks the password and writes the session in one transaction. Password reset expires the same record, including when no prior session exists.
+
+- Local verification used Rust 1.100.0 and the digest-checked ADR 0004 ARM64 fixture on loopback. All five Python walkthroughs and live suites passed. Cases include cross-object role changes, refresh races and replay, expired proofs and concurrent password reset, pending MFA sessions, single-use recovery codes, key rotation and owner isolation.
+- Workspace formatting, locked offline Clippy with warnings denied, workspace tests and the doc-test command passed. The combined SurrealDB and reference TOTP profiles passed Clippy and tests. Existing auth and bookstore HTTP suites and CLI scaffold validation passed. The hosted CI job has not run locally. Cargo audit, deny and vet were unavailable.
+- Independent review prompted changes to bind MFA authorization to the submitted cookie, paginate key metadata, clean up failed deliveries and prevent old-password session issuance after reset. Follow-up review found no remaining blockers. [Limits](../docs/research/risk-register.md#authentication-cookbook)
+
 ## Runnable examples
 
 On 2026-12-18 the [three example guides](../examples/) passed local checks on Rust 1.100.0. The lockfile adds four unpublished workspace packages and no external packages or version changes. Auth and Folio reuse the reference session sources. Explicit router selection keeps the standalone auth service password-only when Cargo unifies features with the bookstore. The reference and generated TOTP profiles still require their enrollment key.

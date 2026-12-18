@@ -46,3 +46,7 @@ Sources and commands are in the [baseline report](baseline-report.md), [dependen
 ## Example applications
 
 [EX-01–03 local evidence](../../plans/status.md#runnable-examples) covers synthetic loopback scenarios. The REST demo has no authentication or persistence. Registration exposes username availability. The database examples trust the application service account for record access and use the reference cookie name. Keep databases and runtime credentials separate and use one app per browser profile. The bookstore's payment decision is client-selected for demonstrations. It provides no evidence of payment and must never authorize real fulfillment. Production use would require a separate security and payment design review.
+
+## Authentication cookbook
+
+[EX-04](../../examples/auth/) uses separate databases, local HTTP and synthetic identities. The private mail directory holds plaintext proofs and delivery timing can reveal account state. The JWT sample accepts one symmetric profile and checks family state on each read. Credentials have independent revocation policies. Before deploying any adaptation, review delivery, TLS, key separation and rotation, data retention, account-wide revocation and monitoring. [Local evidence](../../plans/status.md#authentication-cookbook)

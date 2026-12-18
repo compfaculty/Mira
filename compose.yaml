@@ -1,0 +1,20 @@
+name: mira-tutorial
+services:
+  app:
+    platform: linux/arm64
+    build:
+      context: .
+      dockerfile: examples/docker/Dockerfile
+    init: true
+    ports:
+      - "127.0.0.1:3000:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python3", "-B", "start.py", "health"]
+      interval: 3s
+      timeout: 3s
+      retries: 12

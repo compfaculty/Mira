@@ -1,15 +1,21 @@
 # Session authentication as a microservice
 
-Follow [database setup](../README.md#database-setup) for `mira_auth`. With migration credentials available, run the following command.
+From the repository root, create your private settings file once.
 
 ```sh
-cargo run --locked -p mira-example-auth --features surrealdb -- migrate
+python3 examples/run.py auth-service init
 ```
 
-Provision the runtime record. From the runtime terminal with `MIRA_DB_PASSWORD` set, start the service.
+Edit **`examples/auth-service/.env`** ([template](.env.example)). Follow [database setup](../README.md#database-setup) for `mira_auth`. Enter the migration user's name and password in the file before running this command.
 
 ```sh
-cargo run --locked -p mira-example-auth --features surrealdb
+python3 examples/run.py auth-service migrate
+```
+
+Provision the runtime record in database setup step 3. Paste the matching service password into `MIRA_DB_PASSWORD` in the same file. Start the server.
+
+```sh
+python3 examples/run.py auth-service serve
 ```
 
 ## Register, sign in and revoke the cookie
