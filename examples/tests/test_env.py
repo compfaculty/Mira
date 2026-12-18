@@ -12,6 +12,31 @@ import run
 
 
 class Launcher(unittest.TestCase):
+    def test_independent_initializations_generate_private_totp_keys(self):
+        keys = []
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / ".env"
+                template = run.HERE / "bookstore" / ".env.example"
+                path.with_name(template.name).write_bytes(template.read_bytes())
+                with patch.object(run.tempfile, "mkdtemp", return_value=folder):
+                    run.initialize(path)
+                values = dict(
+                    line.split("=", 1)
+                    for line in path.read_text().splitlines()
+                    if "=" in line
+                )
+                keys.append(bytes.fromhex(values[run.TOTP]))
+                self.assertEqual(len(keys[-1]), 32)
+                for name in (
+                    "MIRA_MIGRATION_PASSWORD",
+                    "MIRA_DEMO_PASSWORD",
+                    "MIRA_STAFF_PASSWORD",
+                    "MIRA_DB_PASSWORD",
+                ):
+                    self.assertEqual(values[name], "")
+        self.assertNotEqual(*keys)
+
     def test_templates_and_steps(self):
         for app in run.EXTRA:
             directory = (

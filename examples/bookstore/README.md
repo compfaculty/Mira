@@ -32,6 +32,10 @@ python3 examples/run.py bookstore serve
 
 Open [Folio on loopback](http://127.0.0.1:3000/). Use separate browser profiles for the customer and staff walkthroughs.
 
+## Existing installations
+
+If you initialized this example before this fix, treat any preset passwords and the shared TOTP key as compromised. Change the database OWNER and service account passwords, then update the matching values in `.env`; reset demo and staff account passwords through the application. If the predictable TOTP key was used to encrypt enrolled authenticator secrets, changing the key immediately makes those secrets unreadable. Preserve the old key while those enrollments are needed, and coordinate a user re-enrollment before replacing it. The launcher never overwrites an existing `.env` or rotates its key automatically.
+
 ## Buy a book
 
 1. Choose **Sign in**, then sign in as `reader` or create an account. Search for *Atlas of Tides* under Nature and add it to your cart.

@@ -39,6 +39,8 @@ EX-06 verified on ARM64 Docker with Compose v5.8.1. The pinned Rust image built 
 
 EX-05 adds [per-tutorial settings](../examples/README.md#local-environment-files) and a Python launcher for seven database-backed tutorials. All seven locked Cargo builds resolved locally. `python3 -B examples/tests/test_env.py` passed three tests covering templates, initialization, error handling and credential isolation. Git ignore rules and tutorial links passed local checks. Independent review found no blockers. Live HTTP checks used the separate disposable fixture runner.
 
+The bookstore environment template regression is fixed: password assignments remain empty and initialization generates a distinct 32-byte TOTP key per independent environment. `python3 -B examples/tests/test_env.py` passes four tests, including required empty password fields, and `git diff --check` passes. Previously initialized environments are documented to rotate exposed passwords while preserving an old TOTP key until encrypted authenticator secrets can be re-enrolled; the launcher does not overwrite existing `.env` files or rotate keys automatically.
+
 ## Authentication cookbook
 
 EX-04 adds [five loopback applications](../examples/auth/) in one unpublished Cargo package. The lockfile adds only that package. The shared reference login checks the password and writes the session in one transaction. Password reset expires the same record, including when no prior session exists.
