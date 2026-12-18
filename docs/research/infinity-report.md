@@ -67,7 +67,7 @@ Before production use, persist scoped reservation and approval identities, recon
 
 ### Reproduction
 
-The four published Infinity and RAP 0.2.0 packages report the reviewed revision in their archive metadata. This is a provenance signal, not a signature. The experiment lockfile SHA-256 is `1ee19d379f6dfe0d7f00fb755728289fcea90bf8c54e35bcd560ab462eb74609`. M5-01d makes the existing `futures-util 0.3.34` pin a direct test dependency to read the mock stream. No registry package changed. On Linux ARM64 the default probe has 155 registry packages, 28 custom builds and 14 proc macros. With `durable` it has 310 registry packages, 42 custom builds and 21 proc macros. Native links include aws-lc-rs, aws-lc-sys and ring. The root workspace normal and build graph excludes Infinity and RAP. No fresh advisory, license-policy or vet run was available.
+The four published Infinity and RAP 0.2.0 packages report the reviewed revision in their archive metadata. This is a provenance signal, not a signature. The experiment lockfile SHA-256 is `d1e854eaa56a5c44b6c02df4dd05b273d4b075995c9eca50e08978f4994bb38e`. M5-01d makes the existing `futures-util 0.3.34` pin a direct test dependency to read the mock stream. No registry package changed. On Linux ARM64 the default probe has 155 registry packages, 28 custom builds and 14 proc macros. With `durable` it has 310 registry packages, 42 custom builds and 21 proc macros. Native links include aws-lc-rs, aws-lc-sys and ring. The root workspace normal and build graph excludes Infinity and RAP. No fresh advisory, license-policy or vet run was available.
 
 Run from the repository root. Fetch in a separate retrieval environment with a dedicated Cargo home. The following example uses an empty build directory and a cache containing only public registry inputs. Do not mount credentials or a Docker socket.
 
@@ -91,7 +91,7 @@ docker run --rm --pull never --platform linux/arm64 --network none \
 
 Expect 12 passing tests, including nine policy tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
 
-For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 13 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
+For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 18 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
 
 ```sh
 timeout 360 bash -ec '
@@ -110,7 +110,7 @@ The fixture uses a trusted synthetic decision and a destination with a unique sc
 
 ## M5-02 restored provider accounting
 
-The previous recovery helper constructed a fresh unmetered mock. A failing assertion showed that the tool-result and confirmation requests consumed zero durable calls. The [isolated model adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) now covers all three requests for one root thread. The host selects stable round keys and supplies the expected final message. Model clones share one admission slot. A mismatched message consumes the slot without contacting the mock. This check correlates the next message only. The trusted host still controls history validation, tools, model settings and scope.
+The previous recovery helper constructed a fresh unmetered mock. A failing assertion showed that the tool-result and confirmation requests consumed zero durable calls. The [isolated model adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) now covers all three requests for one root thread. The host selects stable round keys and supplies the expected final message. Model clones share one admission slot. A mismatched message consumes the slot without contacting the mock. At this stage the check correlated the next message only. The [request admission probe](#m5-02-request-admission) extends this to earlier messages and tool definitions. The trusted host still controls history validation, tools, model settings and scope.
 
 The synthetic fixture allows three calls with 8,192 serialized bytes per request including reserved output, 24,576 total tokens and 49,152 total credits. The old single-call limits remain immutable on any previously initialized run. Use fresh synthetic runs for this test. The experiment verifies the original tool call, a restored tool result and a subsequent user message against the same budget. It checks exact cumulative charges and a single destination effect.
 
@@ -131,3 +131,28 @@ The [lost-stream fixture](../../experiments/infinity-local/tests/local/policy/re
 After a hard database restart, the baseline retained the full hold despite the receipt. The updated host used a database-scoped viewer to read it. An attempted update returned no writes and an independent owner read confirmed unchanged usage. The adapter verified identity, normalized request bytes, response format, final usage and synthetic charges. Mira retained the completed response and refunded two unused output tokens and four credits. The call count stayed unchanged. After another restart the store skipped the lookup and the replay model returned the saved text and final usage without a generation handle.
 
 This tests independent commit ordering and database permissions under one fixture administrator. It does not establish authenticity for an external service. A real adapter needs a trusted source of final evidence correlated with the original scoped identity. When no such source exists, retain the hold and require reconciliation outside generation.
+
+## M5-02 request admission
+
+The previous one-shot slot checked only the final message. Inserting an earlier message while keeping the expected final input passed admission. This happened before the first reservation, when no saved request binding existed to catch the change.
+
+The [host](../../experiments/infinity-local/tests/local.rs) now derives the restored conversation from the checked snapshot and destination receipt. The synthetic host also knows the exact assistant text it supplied before the confirmation round. The [adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) compares all messages in order and the complete definition of the registered double tool. The direct accounting probes expect no tools. Empty or oversized expected histories cannot occupy a slot.
+
+The live test uses a separate run with no budget row. It changes an earlier input without changing its size, reorders messages, changes each of the tool name, description and schema, removes the tool and duplicates it. Each mismatch consumes the shared slot. A clone cannot reuse it with the original request. The provider queue stays empty and the budget row stays absent. A separate replay test deliberately admits a changed history locally to verify that durable byte matching still rejects it.
+
+This is a fixed root-thread experiment. The [next probe](#m5-02-first-use-system-prompt) checks the preamble before the first reservation. Production integration needs an independently approved prompt profile and verified prior responses for variable conversations. Tool approval, provider accounting and restart checks remain separate controls.
+
+## M5-02 first-use system prompt
+
+The request admission regression accepted a missing preamble before any provider binding existed. The [isolated adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) now requires the exact default prompt and root-thread suffix on every durable Infinity round, including reconstruction after restart. Direct mock probes require no preamble, so even an empty string fails. Both policies consume the shared slot on a mismatch.
+
+The cached crates.io archive for `infinity-agent-core 0.2.0` matched its locked SHA-256 `135c2d83fc9742db04222f9c87fb02f98601b17f40e9390cd808b4dd8b43dcb9`. The 2,648 bytes of `src/default_prompt.md` in that archive hashed to `2116f00015b024c708675c86f731fa387ba5844d0b324944517e2e88b3ac37a7`. Recheck the package checksum against the experiment lock before inspecting a candidate archive. For the current version, verify the base bytes locally with the following commands.
+
+```sh
+shasum -a 256 "$archive"
+tar -xOf "$archive" infinity-agent-core-0.2.0/src/default_prompt.md | shasum -a 256
+```
+
+Set `archive` to the cached crate file. Review the prompt contents and the formatter in `src/event_processor.rs` on upgrades. Never refresh the digest automatically. The upstream coding prompt describes capabilities absent from this mock. Matching it establishes fixture compatibility only. Production use still needs an approved application prompt, tool policy and runtime dependency review.
+
+The durable feature now depends directly on the already locked `sha2 0.10.9`. The archive matched the locked checksum. The only lock change is the root package dependency edge. Comparing unique package, version and feature sets for Linux ARM64 before and after showed no changes in either experiment profile. The framework workspace remains independent.

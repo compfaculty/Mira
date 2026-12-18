@@ -189,7 +189,7 @@ async fn restore(
     mut snapshot: Checkpoint,
     recovery: Recovery,
     (model, mut control): (StaticModel, MockModelController),
-    admit: impl Fn(&'static str, Message),
+    admit: impl Fn(&'static str, Vec<Message>),
 ) -> Option<[infinity_provider_protocol::CompletionRequest; 2]> {
     if recovery == Recovery::LostInputId {
         // Simulate history append succeeding but the separate state write failing.
@@ -200,6 +200,13 @@ async fn restore(
     let id = snapshot.info.root_thread_id.clone();
     assert_eq!(snapshot.grant.thread.as_ref(), Some(&id));
     let (call, value) = snapshot.grant.receipt.clone().unwrap();
+    // In the durable path the host has validated this checkpoint and receipt.
+    // Build expectations before handing the conversation back to Infinity.
+    let mut expected: Vec<Message> = snapshot
+        .messages
+        .iter()
+        .flat_map(|(message, _)| message.clone().into_messages())
+        .collect();
     history.set_thread_info(&id, snapshot.info);
     history.set_thread_messages(&id, snapshot.messages);
     state.set_thread_state(&id, snapshot.state);
@@ -252,12 +259,10 @@ async fn restore(
         display_as: None,
         subscription: false,
     };
-    admit(
-        "result-1",
-        Message::User {
-            content: vec![UserContent::ToolResult(result.clone())],
-        },
-    );
+    expected.push(Message::User {
+        content: vec![UserContent::ToolResult(result.clone())],
+    });
+    admit("result-1", expected.clone());
     thread.send(response.clone(), "result-1").await.unwrap();
     let request = timeout(Duration::from_secs(4), control.next_request())
         .await
@@ -291,7 +296,10 @@ async fn restore(
     );
     thread.send(response, "result-redelivery").await.unwrap();
     // A fresh input is a barrier behind the redelivery on the same queue.
-    admit("input-2", Message::user("confirm"));
+    // The synthetic host supplied the preceding assistant reply itself.
+    expected.push(Message::assistant("42"));
+    expected.push(Message::user("confirm"));
+    admit("input-2", expected);
     thread
         .send(InputMessage::user_text(id.clone(), "confirm"), "input-2")
         .await

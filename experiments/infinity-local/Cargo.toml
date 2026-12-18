@@ -8,9 +8,10 @@ edition = "2024"
 rust-version = "1.100"
 
 [features]
-durable = ["dep:mira-execution", "dep:surrealdb"]
+durable = ["dep:mira-execution", "dep:sha2", "dep:surrealdb"]
 
 [dependencies]
+sha2 = { version = "=0.10.9", optional = true }
 mira-execution = { path = "../../crates/mira-execution", features = ["surrealdb"], optional = true }
 surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"], optional = true }
 

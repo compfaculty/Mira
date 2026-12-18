@@ -4,7 +4,7 @@ Updated 2026-12-18.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. [Settled response recovery](#m5-02-settled-response-recovery) rebuilt a missing checkpoint without a provider request. [Provider reconciliation](#m5-02-provider-reconciliation) recovered a response lost before settlement. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. [Settled response recovery](#m5-02-settled-response-recovery) rebuilt a missing checkpoint without a provider request. [Provider reconciliation](#m5-02-provider-reconciliation) recovered a response lost before settlement. [Request admission](#m5-02-request-admission) now checks the full conversation and tool definitions in the isolated consumer. [First-use prompt validation](#m5-02-first-use-system-prompt) checks the pinned root-thread mock before dispatch. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -993,6 +993,50 @@ timeout 240 cargo clippy --locked --offline -j 3 --tests --features durable -- -
 timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
 ```
 
+## M5-02 request admission
+
+On 2026-12-17 the [isolated consumer](../docs/research/infinity-report.md#m5-02-request-admission) accepted an injected earlier message when the final input matched. The failing assertion in `admission_rejects_injected_history_before_reservation` reproduced this at the shared slot. [Admission](../docs/specs/execution.md#infinity-request-admission) now compares the entire ordered history and registered tools before reservation or replay. Independent review prompted separate checks for a changed final input and a changed tool description. The preamble still comes from the pinned runtime on first use.
+
+The isolated worktree started at `1751c88`. No workspace code, manifests, locks or migrations changed. Rust 1.100.0 ran 57 workspace tests with one unrelated shutdown fixture ignored. Doc checks selected zero examples. The normal and build dependency graph excluded Infinity and RAP. The [network-disabled Linux ARM64 probe](../docs/research/infinity-report.md#reproduction) passed 12 default tests, 17 durable tests and the separately selected live test with the verified server. Seven altered requests left the provider queue empty and the budget row absent. Both profiles passed Clippy after supplying the missing Linux component inside the container from a cached archive verified against the pinned Rustup manifest. Cargo audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+# Inside the isolated fixture from experiments/infinity-local
+cargo test -q --locked --offline -j 3 --features durable --test local
+cargo test -q --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+cargo test -q --locked --offline -j 3 --test local
+cargo clippy -q --locked --offline -j 3 --tests --features durable -- -D warnings
+cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
+```
+
+## M5-02 first-use system prompt
+
+On 2026-12-18, `first_thread_request_rejects_an_untrusted_preamble` failed against `c119166` because a thread request without a system prompt passed the shared slot. The [new rule](../docs/specs/execution.md#first-use-system-prompt-validation) checks the base digest and both thread IDs before a fresh request or replay. The [fixture and dependency evidence](../docs/research/infinity-report.md#m5-02-first-use-system-prompt) records the pin and unchanged package and feature sets. No workspace dependency, public API or schema changed.
+
+Independent review prompted direct slot assertions and a malformed host ID with both prompt IDs changed to match. A valid control passed in a fresh tenant. Six preamble changes and the seven existing history and tool mutations failed admission, left no budget row and sent no mock request. The live test recovered the original prompt after restart. This covers the synthetic root thread only.
+
+The workspace passed 57 tests with the unrelated shutdown fixture ignored. Doc checks selected zero examples. The normal and build graph excluded Infinity and RAP. In the network-disabled Linux ARM64 fixture, 18 durable tests, the separate live recovery test and 12 default tests passed. Both profiles passed Clippy with the cached Rust 1.100.0 component verified against the pinned Rustup manifest. Cargo audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+# In the isolated fixture from experiments/infinity-local
+cargo test -q --locked --offline -j 3 --features durable --test local
+cargo test -q --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+cargo test -q --locked --offline -j 3 --test local
+cargo clippy -q --locked --offline -j 3 --tests --features durable -- -D warnings
+cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -1039,3 +1083,5 @@ timeout 240 cargo clippy --locked --offline -j 3 --tests -- -D warnings
 | 2026-12-16 | M5-02 restored provider accounting | [Recovery evidence](#m5-02-restored-provider-accounting) | Three rounds shared one budget. Cover response loss after settlement next. |
 | 2026-12-16 | M5-02 settled response recovery | [Recovery evidence](#m5-02-settled-response-recovery) | Missing tool checkpoint rebuilt locally. Ambiguous pre-settlement outcomes remain open. |
 | 2026-12-16 | M5-02 provider reconciliation | [Lost stream verification](#m5-02-provider-reconciliation) | Recovered an independently recorded response. Inconclusive evidence keeps the hold. |
+| 2026-12-17 | M5-02 request admission | [History and tool checks](#m5-02-request-admission) | Verified the synthetic root thread. First-use prompt validation remains open. |
+| 2026-12-18 | M5-02 first-use system prompt | [Prompt evidence](#m5-02-first-use-system-prompt) | Pinned the mock prompt. Production policy and queue limits remain open. |
