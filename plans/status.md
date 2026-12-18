@@ -1043,9 +1043,9 @@ cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
 
 ## M5-03 dependency isolation
 
-Added [the standalone dependency graph verifier](../scripts/check_non_ai_dependencies.py) and a dedicated [CI workflow](../.github/workflows/non-ai-dependency-isolation.yml). It checks normal and build dependencies across workspace default, minimal, `mira-execution/surrealdb`, `mira/admin` and `mira/acme` feature profiles. Package-node parsing catches direct and transitive Infinity and RAP crates, while synthetic positive and negative parser cases guard the detector. The isolated `experiments/infinity-local` manifest and dependency versions are unchanged.
+The verifier now walks normal and build edges together using Cargo's explicit `{p}` package format with prefix disabled. Its parser skips blank separator lines but fails closed on empty graphs and malformed package rows. The prohibited set includes `rap-client`; the isolated `experiments/infinity-local` workspace, manifests and lockfiles remain unchanged. Reference-app `surrealdb` and `totp` profiles are also checked.
 
-`python3 -B scripts/check_non_ai_dependencies.py` passed its parser checks and all ten Cargo graph invocations. Each graph was non-empty and excluded the prohibited packages. `git diff --check` passed.
+On 2026-12-18, `CARGO_NET_OFFLINE=true python3 -B scripts/check_non_ai_dependencies.py` passed the default, minimal, `mira-execution/surrealdb`, `mira/admin` and `mira/acme` workspace profiles. `python3 -B -m unittest scripts/test_check_non_ai_dependencies.py` and the same command with `python3 -O -B` passed five tests each. Offline combined normal/build graphs for `mira-reference-app` with `surrealdb` and `totp` each contained no prohibited packages. `git diff --check` passed.
 
 ```sh
 python3 -B scripts/check_non_ai_dependencies.py
