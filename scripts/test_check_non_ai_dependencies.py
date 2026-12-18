@@ -1,9 +1,33 @@
 import importlib.util
+from io import StringIO
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("checker", "scripts/check_non_ai_dependencies.py")
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
+
+
+class ProfileTests(unittest.TestCase):
+    @patch.object(checker.subprocess, "run")
+    def test_reference_graphs_are_enforced(self, run):
+        for feature in ("surrealdb", "totp"):
+            with self.subTest(feature=feature):
+                def cargo(command, **kwargs):
+                    output = "mira v0.1.0\n"
+                    if f"mira-reference-app/{feature}" in command:
+                        self.assertIn("--locked", command)
+                        self.assertIn("normal,build", command)
+                        output += "rap-client v0.2.0\n"
+                    return checker.subprocess.CompletedProcess(command, 0, output)
+
+                run.side_effect = cargo
+                with (
+                    patch("sys.stdout", new_callable=StringIO),
+                    patch("sys.stderr", new_callable=StringIO) as errors,
+                ):
+                    self.assertEqual(checker.main(), 1)
+                    self.assertIn("rap-client", errors.getvalue())
 
 
 class GraphParserTests(unittest.TestCase):
@@ -24,7 +48,7 @@ class GraphParserTests(unittest.TestCase):
                 self.assertEqual(checker.prohibited_names(f"{name} v1.0.0"), {name})
 
     def test_empty_and_malformed_fail_closed(self):
-        for output in ("", "not a cargo row"):
+        for output in ("", "  \n\t", "not a cargo row"):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 checker.prohibited_names(output)
 

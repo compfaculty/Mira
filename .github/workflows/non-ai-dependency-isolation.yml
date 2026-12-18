@@ -19,5 +19,7 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install --no-self-update --no-update
+      - name: Test dependency checker
+        run: python3 -B -m unittest scripts/test_check_non_ai_dependencies.py
       - name: Verify non-AI dependency graphs
         run: python3 -B scripts/check_non_ai_dependencies.py

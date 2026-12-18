@@ -13,6 +13,8 @@ PROFILES = {
     "default": [],
     "minimal": ["--no-default-features"],
     "surrealdb": ["--no-default-features", "--features", "mira-execution/surrealdb"],
+    "reference-surrealdb": ["--no-default-features", "--features", "mira-reference-app/surrealdb"],
+    "reference-totp": ["--no-default-features", "--features", "mira-reference-app/totp"],
     "admin": ["--no-default-features", "--features", "mira/admin"],
     "acme": ["--no-default-features", "--features", "mira/acme"],
 }
