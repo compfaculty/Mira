@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import ssl
 import time
 from urllib.error import HTTPError
@@ -59,6 +60,26 @@ def login(username, password, *, pending=False):
     status, headers, _ = password_attempt(username, password)
     assert status == (202 if pending else 204), status
     return session_cookie(headers, 300 if pending else 1800)
+
+
+def upload_after_revoke(cookie, revoke, *, method="POST", path="/items", payload=None):
+    payload = payload or {"title": "Must not commit"}
+    payload = json.dumps(payload).encode()
+    headers = (
+        f"{method} {path} HTTP/1.1\r\n"
+        "Host: 127.0.0.1:3000\r\n"
+        f"Origin: {ORIGIN}\r\nCookie: {cookie}\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {len(payload)}\r\n"
+        "Expect: 100-continue\r\nConnection: close\r\n\r\n"
+    )
+    with socket.create_connection(("127.0.0.1", 3000), timeout=5) as conn, conn.makefile("rb") as wire:
+        conn.sendall(headers.encode())
+        assert wire.readline().split()[1] == b"100"
+        assert wire.readline() == b"\r\n"
+        revoke()
+        conn.sendall(payload)
+        return int(wire.readline().split()[1])
 
 
 def verify():

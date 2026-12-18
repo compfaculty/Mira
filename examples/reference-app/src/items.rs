@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
-    http::StatusCode,
+    extract::{DefaultBodyLimit, Extension, Path, State},
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use surrealdb::{
 
 use crate::{
     database::{self, HttpError, UNAVAILABLE},
-    sessions::Principal,
+    sessions::{Principal, SessionAccess, SessionCookies, owner_for_token},
 };
 
 const TABLE: &str = "mira_item";
@@ -105,9 +105,14 @@ async fn find_item(query: Query<'_, Client>) -> Result<Option<StoredItem>, HttpE
 
 async fn create(
     State(db): State<Arc<Surreal<Client>>>,
-    Principal(owner): Principal,
+    Extension(cookies): Extension<SessionCookies>,
+    headers: HeaderMap,
     Json(input): Json<ItemInput>,
 ) -> Result<(StatusCode, Json<Item>), HttpError> {
+    let token_hash = cookies
+        .digest_from_headers(&headers)?
+        .ok_or(crate::sessions::UNAUTHORIZED)?;
+    let owner = owner_for_token(&db, token_hash, SessionAccess::Application).await?;
     let item = find_item(
         db.query("CREATE mira_item SET title = $title, owner = $owner")
             .bind(("title", input.validate()?.title))
@@ -135,10 +140,15 @@ async fn read(
 
 async fn update(
     State(db): State<Arc<Surreal<Client>>>,
-    Principal(owner): Principal,
+    Extension(cookies): Extension<SessionCookies>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(input): Json<ItemInput>,
 ) -> Result<Json<Item>, HttpError> {
+    let token_hash = cookies
+        .digest_from_headers(&headers)?
+        .ok_or(crate::sessions::UNAUTHORIZED)?;
+    let owner = owner_for_token(&db, token_hash, SessionAccess::Application).await?;
     let item = find_item(
         db.query("UPDATE $item SET title = $title WHERE owner = $owner")
             .bind(("item", record_id(id)?))
@@ -152,9 +162,16 @@ async fn update(
 
 async fn remove(
     State(db): State<Arc<Surreal<Client>>>,
-    Principal(owner): Principal,
+    Extension(cookies): Extension<SessionCookies>,
+    headers: HeaderMap,
     Path(id): Path<String>,
+    body: axum::body::Bytes,
 ) -> Result<StatusCode, HttpError> {
+    drop(body);
+    let token_hash = cookies
+        .digest_from_headers(&headers)?
+        .ok_or(crate::sessions::UNAUTHORIZED)?;
+    let owner = owner_for_token(&db, token_hash, SessionAccess::Application).await?;
     find_item(
         db.query("DELETE $item WHERE owner = $owner RETURN BEFORE")
             .bind(("item", record_id(id)?))

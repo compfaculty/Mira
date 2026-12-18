@@ -9,3 +9,4 @@
 /.local/
 .DS_Store
 Thumbs.db
+/experiments/infinity-local/target/

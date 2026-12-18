@@ -19,8 +19,8 @@ import time
 from urllib.parse import urlencode
 
 from admin_http import check_admin, enroll
-from session_http import login, session_cookie
-from totp_http import recover
+from session_http import login, session_cookie, upload_after_revoke
+from totp_http import codes, recover, verify_code
 
 APP = Path(__file__).resolve().parents[1]
 ORIGIN = "http://127.0.0.1:3000"
@@ -209,10 +209,22 @@ def sign_in(name):
     password = PASSWORDS[name]
     first = login(name, password)
     check_admin(first, 401)
-    _, _, recovery = enroll(first, password)
+    factor, step, recovery = enroll(first, password)
     pending = login(name, password, pending=True)
     check_admin(pending, 401)
-    return redeem(pending, recovery[0]), recovery[1]
+    return redeem(pending, recovery[0]), recovery[1], factor, step
+
+
+def totp_login(name, factor, last_step):
+    pending = login(name, PASSWORDS[name], pending=True)
+    now = time.time()
+    if int(now) // 30 <= last_step:
+        time.sleep(30 - (now % 30) + 0.1)
+    step = max(last_step + 1, int(time.time()) // 30)
+    code, _ = codes(factor, step)
+    status, headers, _ = verify_code(pending, code)
+    assert status == 204, status
+    return session_cookie(headers, 1800), step
 
 
 def redeem(pending, code):
@@ -283,9 +295,9 @@ def verify(db):
     for path in ("/admin", "/admin/items", "/admin/assets/admin.css", "/admin/items/new"):
         assert_status(401, "GET", path)
     assert_status(401, "POST", "/admin/items/new", form={"title": "denied"})
-    alice, spare_code = sign_in("alice")
-    bob, _ = sign_in("bob")
-    charlie, _ = sign_in("charlie")
+    alice, spare_code, alice_factor, alice_step = sign_in("alice")
+    bob, _, _, _ = sign_in("bob")
+    charlie, _, _, _ = sign_in("charlie")
     check_admin(alice, 200)
     check_admin(bob, 200)
     check_admin(charlie, 401)
@@ -328,6 +340,20 @@ def verify(db):
     new = "/admin/items/new"
     token = csrf(new, alice)
     bob_token = csrf(new, bob)
+    for method, path, payload, revoke in (
+        ("POST", "/items", {"title": "Must not commit"},
+         lambda: db.query("DELETE mira_session WHERE owner = mira_user:alice;")),
+        ("PUT", "/items/alpha", {"title": "Must not update"},
+         lambda: db.query("UPDATE mira_session:alice SET token_hash = 'replaced-session';")),
+        ("DELETE", "/items/alpha", {"title": "Must not delete"},
+         lambda: db.query("DELETE mira_session WHERE owner = mira_user:alice;")),
+        ("POST", "/items", {"title": "Expired session must not commit"},
+         lambda: db.query("UPDATE mira_session:alice SET expires_at = time::now() - 1s;")),
+    ):
+        before_race = db.query("SELECT id, title, owner FROM mira_item ORDER BY id;")
+        assert upload_after_revoke(alice, revoke, method=method, path=path, payload=payload) == 401
+        assert db.query("SELECT id, title, owner FROM mira_item ORDER BY id;") == before_race
+        alice, alice_step = totp_login("alice", alice_factor, alice_step)
     deny_revoked_upload(db, alice, token)
     for path in (new, "/admin/items/alpha/edit", "/admin/items/alpha/delete"):
         for form in ({"title": "denied"}, {"_csrf": "wrong"}, {"_csrf": bob_token},
