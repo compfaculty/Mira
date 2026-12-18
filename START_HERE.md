@@ -48,6 +48,10 @@ cargo run --locked
 
 Try the same health check. Then open [Add your first route](docs/guides/first-route.md). The same lesson is in your new README. You'll add `GET /version` and a small calculator, then test both without running a server.
 
+`mira new` creates a new directory in the current working directory and refuses existing destinations. Use a name of up to 64 lowercase ASCII letters, digits, or hyphens, beginning with a letter. Cargo reserves `build`, `deps`, `examples`, and `incremental`. A filesystem error after directory creation can leave a partial scaffold. Inspect that directory before retrying.
+
+The generated app uses its package name for its SurrealDB namespace and database. Follow its README for first-admin setup.
+
 ### What belongs to my app?
 
 - **Your code** lives in the new directory. Start in `src/main.rs`. Database handlers and migrations are copies. Updating Mira won't overwrite or patch those copies.

@@ -3,9 +3,7 @@
 **A Rust web framework for self-hosted applications.**
 
 [![CI status on main](https://github.com/compfaculty/Mira/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/compfaculty/Mira/actions/workflows/ci.yml?query=branch%3Amain)
-[![Core line coverage snapshot 100%](.github/badges/coverage.svg)](plans/status.md#mira-core-coverage-snapshot)
 [![Rust 1.100.0](.github/badges/rust.svg)](rust-toolchain.toml)
-[![Development milestone M4 — Durable execution](.github/badges/milestone.svg)](plans/status.md)
 
 [How to use Mira](START_HERE.md) · [Quickstart](#quickstart) · [Development](#development) · [Architecture](docs/03-architecture.md) · [Roadmap](plans/roadmap.md)
 
@@ -42,22 +40,7 @@ The endpoint returns `ok`.
 
 ### Scaffold a minimal app
 
-Build the CLI from the Mira checkout, then run it from the directory where you want the new app. This example creates a sibling directory next to the checkout.
-
-```sh
-MIRA_ROOT="$(pwd -P)"
-cargo build --locked -p mira-cli
-cd ..
-"$MIRA_ROOT/target/debug/mira" new my-service --mira-path "$MIRA_ROOT/crates/mira"
-cd my-service
-cargo run
-```
-
-The generated app serves the same `/healthz` endpoint on port 3000. Stop the reference app first if it is using that port. The generated manifest uses an absolute path to the local Mira crate. Commit the generated `Cargo.lock` to repeat builds with `cargo run --locked`. Once the toolchain, registry index, and dependencies are cached, you can generate the lockfile and build offline. See the generated README for those commands.
-
-`mira new` creates a new directory in the current working directory and refuses existing destinations. Use a name of up to 64 lowercase ASCII letters, digits, or hyphens, beginning with a letter. Cargo reserves `build`, `deps`, `examples`, and `incremental`. A filesystem error after directory creation can leave a partial scaffold. Inspect that directory before retrying.
-
-The generated README also includes first-admin setup for the optional `totp` profile. It uses the same login, enrollment, recovery, reset, and admin guard as the [loopback reference app](#verify-administrator-access). The profile uses a dedicated SurrealDB namespace and database named after the generated package.
+[Create an app](START_HERE.md#create-an-app) with `mira new`, then [add and test routes](docs/guides/first-route.md). The generated README covers first-admin setup for the optional `totp` profile.
 
 ### Serve HTTPS with your certificates
 
@@ -301,5 +284,5 @@ The [coverage snapshot](plans/status.md#mira-core-coverage-snapshot) measures th
 - **Specifications** · [Web foundations](docs/specs/web-foundations.md), [admin](docs/specs/admin.md), and [jobs, workflows, and agents](docs/specs/execution.md)
 - **Project status** · [Current status](plans/status.md), [roadmap](plans/roadmap.md), and [backlog](plans/backlog.md)
 - **Engineering** · [Security](docs/04-security.md), [developer experience](docs/06-developer-experience.md), and [governance](docs/07-governance.md)
-- **Research** · [Baseline audit](docs/research/baseline-audit.md), [M0 findings](docs/research/baseline-report.md), [Infinity evaluation](docs/research/infinity-evaluation.md), and [sources](docs/research/sources.md)
+- **Research** · [Baseline audit](docs/research/baseline-audit.md), [M0 findings](docs/research/baseline-report.md), [Infinity findings](docs/research/infinity-report.md), and [sources](docs/research/sources.md)
 - **Repository guidance** · [Agent instructions](AGENTS.md) and [getting started](START_HERE.md)

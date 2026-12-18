@@ -1,6 +1,6 @@
 # Proposed architecture
 
-The selected baseline determines the initial physical workspace layout. Do not reorganize imported source just to fit a diagram. Keep a small, stable Mira facade and explicit extension boundaries.
+The diagram shows the intended boundaries. The [current workspace](#current-workspace) keeps the experimental AI runtime separate from the framework.
 
 ```mermaid
 flowchart TD
@@ -33,27 +33,14 @@ flowchart TD
 | Infinity adapter | Translation, runtime lifecycle and compatibility | Public application-facing business logic |
 | CLI/templates | Repeatable project generation and commands | Production credentials or hidden network operations |
 
-The approved baseline uses Axum, Tower and Tokio, with a remote Rust SDK planned for one self-hosted SurrealDB Community server. Use versioned SurrealQL migrations and a typed model boundary, and keep authorization in Mira's service layer. Share the database across web and worker processes for application data, sessions, audit, jobs and workflow state. Adding another supported database requires a separate decision. [ADR 0004](adr/0004-baseline-selection.md)
+The approved baseline uses Axum, Tower and Tokio, with the remote Rust SDK for one self-hosted SurrealDB Community server. Use versioned SurrealQL migrations and a typed model boundary, and keep authorization in Mira's service layer. Share the database across web and worker processes for application data, sessions, audit, jobs and workflow state. Adding another supported database requires a separate decision. [ADR 0004](adr/0004-baseline-selection.md)
 
-## Proposed workspace after selection
+## Current workspace
 
-```text
-crates/
-  mira/                  # public facade
-  mira-admin/            # model-driven administration
-  mira-execution/        # jobs/workflows/agent contracts (split only if needed)
-  mira-infinity/         # optional external runtime adapter
-  mira-cli/              # generator and developer commands
-  ...                    # existing baseline modules as required
-examples/
-  reference-app/         # synthetic, generic demonstration only
-templates/
-tests/
-  integration/
-  conformance/
-docs/
-supply-chain/
-```
+- `crates/mira` provides the public HTTP API. `mira-admin` handles model registration and admin pages. `mira-execution` provides jobs, workflows and durable policy storage.
+- `crates/mira-cli` generates standalone apps from its embedded templates and shared reference sources.
+- [Examples](../examples/) exercise the framework. Integration tests live alongside their respective packages.
+- [Infinity experiments](../experiments/infinity-local/) have a separate manifest and lockfile. The production adapter remains open.
 
 ## Design principles
 

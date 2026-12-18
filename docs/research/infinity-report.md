@@ -18,7 +18,9 @@ The upstream architecture describes yielding at tool calls and restoring state f
 
 The isolated Linux ARM64 `infinity-local` consumer resolved, produced a dependency tree, and passed `cargo check --locked --offline`. It enabled the mock provider protocol. The research license check exited 0. RustSec reported maintenance warnings for `chrono`, `chrono-tz`, and `smartstring`. No Infinity run, local adapter, fault-injection check, or benchmark was executed in M0. The Axum+SurrealDB research graph contained no Infinity packages. A production no-AI graph check remains part of implementation. [Dependency inventory](dependency-inventory.md)
 
-At M5, run with denied egress and a local fake provider and tool. Prove persistence before acknowledgement, recovery across tool boundaries, bounded backpressure, duplicate suppression, stale and unauthorized action denial, cancellation, and correct accounting. Store action identity and idempotency in Mira and define the failure behavior if either Infinity store operation fails. Keep local embedding without credentials as the starting profile. If required recovery or policy guarantees fail, defer the integration.
+The [isolated M5 probes](../../experiments/infinity-local/) use synthetic inputs and a mock provider. [Seven non-AI profiles](../../plans/status.md#m5-03-dependency-isolation) have passed local checks. Keep the runtime optional and provider types behind the [Mira boundary](../adr/0002-ai-runtime.md).
+
+Before adoption, verify the pinned dependencies, storage format, migration and export paths, ordering, backpressure, recovery, authorization, cancellation and cost limits in the intended worker environment. Document operator recovery and test the adapter against the same contract as the mock. Defer production integration until these gates pass and the owner approves it.
 
 ## M5-01a local runtime probe
 
@@ -61,9 +63,9 @@ The [budget probe](../../experiments/infinity-local/tests/local/policy.rs) wraps
 
 ### Decision and remaining limits
 
-The local spike demonstrates a usable interception point for a bounded, single-thread mock run. Continue with a provider-neutral policy layer in M5-02. Keep Infinity optional. The probes use separate fixtures for restart recovery and in-memory policy. A process restart loses the budget ledger and consumed nonce. The controlled mock cannot establish real provider prices, token estimates, streaming behavior or cancellation of a remote effect.
+The local spike demonstrates a usable interception point for a bounded, single-thread mock run. The M5-01 fixtures separated restart recovery from in-memory policy and lost the ledger and nonce on restart. [M5-02](../../plans/status.md#m5-02-durable-policy) tested persistence separately. The controlled mock cannot establish real provider prices, token estimates, streaming behavior or cancellation of a remote effect.
 
-Before production use, persist scoped reservation and approval identities, reconcile ambiguous charges against trusted provider evidence, and atomically bind approval consumption to the pending action. If usage is unavailable, keep the run blocked pending reconciliation. Never recreate a spent approval from model history. Owner approval and the dependency gates still apply.
+The production adapter must bind approval consumption to the pending action atomically and reconcile ambiguous charges against trusted provider evidence. If usage is unavailable, keep the run blocked pending reconciliation. Never recreate a spent approval from model history. Owner approval and the dependency gates still apply.
 
 ### Reproduction
 

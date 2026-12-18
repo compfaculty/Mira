@@ -24,7 +24,7 @@ For routine changes, start with the relevant backlog item if one exists, affecte
 3. Implement the smallest coherent change. Update documentation, examples, migration notes and dependency evidence as applicable.
 4. Run relevant checks, report exact commands and outcomes; explicitly label unavailable checks. Do not claim a check passed if not executed.
 5. Obtain independent review for security-sensitive changes. Reviewers inspect actual diffs and tests rather than merely accepting the implementer's summary.
-6. Update plans/status.md and the backlog item with evidence. Do not merge, publish, force-push, rewrite shared history or run destructive commands without authorization.
+6. Keep plans/status.md concise. Replace superseded results, retain essential verification evidence and open risks, and leave routine logs in Git history. Update the relevant backlog item and link to the evidence. Do not merge, publish, force-push, rewrite shared history or run destructive commands without authorization.
 
 ## Codex workflow
 

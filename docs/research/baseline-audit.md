@@ -1,8 +1,6 @@
 # Baseline audit protocol (M0)
 
-## Candidates
-
-Audit Loco, Cot, official Laravel Rust and Reinhardt. Include a clean Axum-based implementation as a cost/control comparator, not an automatic winner. Add other candidates only if they materially improve the selection. Rocket is deferred; a changed maintenance picture alone does not make it a full application framework. Do not confuse Laravel Rust with unrelated similarly named projects.
+The [baseline report](baseline-report.md) records the M0 comparison of Loco, Cot, official Laravel Rust, Reinhardt and a clean Axum implementation. [ADR 0004](../adr/0004-baseline-selection.md) records the owner decision. Use this protocol for future candidate reviews.
 
 ## Evidence acquisition
 
@@ -39,4 +37,4 @@ Score each dimension 0-5 with a concrete rationale and evidence path. Mark unkno
 
 ## Outputs and gate
 
-Produce baseline report, dependency inventory, risk register, feature-gap matrix, source provenance ledger, and ADR 0004. Recommend one baseline or clean implementation with a reasoned alternative. List what is unverified and why. Do not import any source until owner approval. Do not conflate Infinity evaluation with framework selection.
+Record the comparison, feature gaps, provenance, dependency inventory, risks and unresolved questions. Document any proposed baseline change in a new ADR. Source imports require owner approval. Evaluate optional runtimes separately.
