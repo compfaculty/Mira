@@ -37,7 +37,7 @@ EX-06 verified on ARM64 Docker with Compose v5.8.1. The pinned Rust image built 
 
 ## Local example settings
 
-EX-05 adds [per-tutorial settings](../examples/README.md#local-environment-files) and a Python launcher for seven database-backed tutorials. All seven locked Cargo builds resolved locally. `python3 -B examples/tests/test_env.py` passed three tests covering templates, initialization, error handling and credential isolation. Git ignore rules and tutorial links passed local checks. Independent review found no blockers. Live HTTP checks used the separate disposable fixture runner.
+EX-05 adds [per-tutorial settings](../examples/README.md#local-environment-files) and a Python launcher for seven database-backed tutorials. All seven locked Cargo builds resolved locally. `python3 -B examples/tests/test_env.py` passed four tests covering templates, initialization, error handling and credential isolation. Git ignore rules and tutorial links passed local checks. Independent review found no blockers. Live HTTP checks used the separate disposable fixture runner.
 
 The bookstore environment template regression is fixed: password assignments remain empty and initialization generates a distinct 32-byte TOTP key per independent environment. `python3 -B examples/tests/test_env.py` passes four tests, including required empty password fields, and `git diff --check` passes. Previously initialized environments are documented to rotate exposed passwords while preserving an old TOTP key until encrypted authenticator secrets can be re-enrolled; the launcher does not overwrite existing `.env` files or rotate keys automatically.
 
@@ -77,11 +77,23 @@ Both route tests passed. The built app returned `200 ok` for `GET /healthz`, 405
 
 ## M1 baseline CI
 
-The [GitHub Actions workflow](../.github/workflows/ci.yml) runs one Ubuntu 24.04 job on pull requests and pushes to `main`. It installs the workspace-pinned toolchain, checks formatting, runs Clippy with warnings denied, and runs locked workspace tests. Checkout is pinned by commit, requests read-only access, and disables credential persistence. Independent static review found no blocking issues. [Checkout revision](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)
+The [GitHub Actions workflow](../.github/workflows/ci.yml) includes an Ubuntu 24.04 baseline job on pull requests and pushes to `main`. That job installs the workspace-pinned toolchain, checks formatting, runs Clippy with warnings denied, and runs locked workspace tests. Checkout is pinned by commit, requests read-only access, and disables credential persistence. Independent static review found no blocking issues. [Checkout revision](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)
 
 The workflow YAML parsed and its triggers, permissions, checkout settings, and commands matched the intended configuration. The exact workflow commands exited 0 locally with Rust 1.100.0 on ARM64 macOS and a preinstalled compiler and offline Cargo cache. Both route tests passed. GitHub CI run #1 passed on `main` at `9b48e43`, including formatting, Clippy, and locked workspace tests on Ubuntu. [CI run #1](https://github.com/compfaculty/Mira/actions/runs/47355209419)
 
-M1-02 still needs full advisory, license, and vet policy checks.
+The dedicated shutdown job runs `python3 -B crates/mira/tests/shutdown.py` after a locked fetch. All four modes drained on SIGINT and enforced the deadline on SIGTERM in the offline Linux ARM64 retest. Hosted verification of this job is pending.
+
+### M1 supply-chain checks
+
+On 2026-12-18 the [workflow](../.github/workflows/supply-chain.yml) was split into independent jobs using Rust 1.100.0. Local reproduction confirmed that cargo-audit 0.22.0 rejected `--locked` and cargo-deny 0.18.3 rejected `check --all`. The older deny parser also rejected CVSS 4.0 in the current advisory database. The [revised commands](../docs/04-security.md#reproducible-supply-chain-checks) ran in network-disabled Linux ARM64 containers with pre-fetched inputs. Hosted execution is pending.
+
+- `cargo audit --file Cargo.lock --db /review/latest --no-fetch` with RustSec `d1dd20e` (2026-12-18, 1,662 advisories) passed with 30 warnings after the [serde_json patch](../docs/research/dependency-inventory.md#workspace-json-patch). Review the remaining warnings before release.
+- The owner approved private workspace checks, two exact CDLA exceptions, selected deployment audits from Google and Mozilla, and staged reviews on 2026-12-18. [Scope and supporting evidence](../docs/research/supply-chain-review.md)
+- `python3 -B scripts/private_deny.py --offline` (cargo-deny 0.22.2) passed advisories, bans, licenses and sources. `cargo deny --locked --offline check all` exited 4 for the ten unpublished Mira packages only. Release licensing remains deferred. Five private-policy tests passed. A temporary unapproved trust-root version failed as expected. A scratch Docker build verified the notice copy, without rebuilding the full demo images.
+- `sha256sum -c supply-chain/approved.sha256` passed and detected a modified import lock in a disposable copy. `cargo vet --locked` (0.10.2) exited 255 with 355 missing deployment reviews, down from 378. Independent review matched 52 selected full and delta records to the pinned sources. No exemptions or blanket trust grants were added.
+- The [first pass](../docs/research/supply-chain-review.md#staged-review) checked archive integrity and selected execution paths for eight packages. Complete the 89 uncovered priority versions and 266 other transitive versions. Vet remains a failing CI gate until coverage is complete.
+
+The preceding JSON patch on Rust 1.100.0 passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked --offline -j 4 -- -D warnings`, `cargo test --workspace --locked -j 4` and `cargo test --workspace --doc --locked`. With Cargo offline, `cargo test -p mira-auth-cookbook -p mira-example-bookstore -p mira-example-auth -p mira-reference-app --features surrealdb,mira-reference-app/totp --locked -j 4` and `cargo test -p mira --features acme --locked -j 4` also passed. Live database and Pebble integrations were outside this retest.
 
 ### Mira core coverage snapshot
 
@@ -1043,14 +1055,9 @@ cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
 
 ## M5-03 dependency isolation
 
-The verifier now walks normal and build edges together using Cargo's explicit `{p}` package format with prefix disabled. Its parser skips blank separator lines but fails closed on empty graphs and malformed package rows. The prohibited set includes `rap-client`; the isolated `experiments/infinity-local` workspace, manifests and lockfiles remain unchanged. Reference-app `surrealdb` and `totp` profiles are also checked.
+On 2026-12-18 a regression test injected `rap-client` separately into each reference-app graph. Both cases incorrectly returned success because the earlier five-profile checker omitted those invocations. The [CI job](../.github/workflows/non-ai-dependency-isolation.yml) now runs the tests and checks all seven graphs.
 
-On 2026-12-18, `CARGO_NET_OFFLINE=true python3 -B scripts/check_non_ai_dependencies.py` passed the default, minimal, `mira-execution/surrealdb`, `mira/admin` and `mira/acme` workspace profiles. `python3 -B -m unittest scripts/test_check_non_ai_dependencies.py` and the same command with `python3 -O -B` passed five tests each. Offline combined normal/build graphs for `mira-reference-app` with `surrealdb` and `totp` each contained no prohibited packages. `git diff --check` passed.
-
-```sh
-python3 -B scripts/check_non_ai_dependencies.py
-git diff --check
-```
+`python3 -B -m unittest scripts/test_check_non_ai_dependencies.py` and the same command with `-O` passed six tests each. `CARGO_NET_OFFLINE=true python3 -B scripts/check_non_ai_dependencies.py` passed default, minimal, `mira-execution/surrealdb`, `mira-reference-app/surrealdb`, `mira-reference-app/totp`, `mira/admin` and `mira/acme`. The [scope](../docs/04-security.md#non-ai-dependency-isolation) excludes dev edges and the isolated Infinity workspace. Hosted verification and the authorized agent admin view remain open.
 
 ## Work log
 

@@ -17,20 +17,32 @@ Prefer maintained, widely reviewed, institutionally supported or otherwise indep
 
 ### Reproducible supply-chain checks
 
-The independent `.github/workflows/supply-chain.yml` workflow checks the committed lockfile without changing dependency resolution. It installs pinned versions of the verification tools and runs:
+The [supply-chain workflow](../.github/workflows/supply-chain.yml) uses the workspace Rust toolchain and runs three independent jobs. A failing check leaves the other two running. To reproduce the checks from the repository root, install the pinned tools and run each command independently.
 
 ```sh
 cargo install --locked cargo-audit --version 0.22.0
-cargo install --locked cargo-deny --version 0.18.3
+cargo install --locked cargo-deny --version 0.22.2
 cargo install --locked cargo-vet --version 0.10.2
-cargo audit --locked
-cargo deny check --all
-cargo vet
+cargo audit --file Cargo.lock
+python3 -B -m unittest scripts/test_private_deny.py
+python3 -B scripts/private_deny.py
+sha256sum -c supply-chain/approved.sha256
+cargo vet --locked
 ```
 
-`cargo audit --locked` checks known advisories against `Cargo.lock`; its advisory database can change, so record the run date when retaining results. `cargo deny check --all` evaluates configured advisories, dependency sources and licenses in `deny.toml`. Resolve new findings through dependency or policy review; do not add ignore entries or license/source exceptions merely to make the check pass.
+`cargo audit --file Cargo.lock` checks known advisories. Record the database revision and date with the result. On macOS, use `shasum -a 256 -c supply-chain/approved.sha256` for the checksum step.
 
-`cargo vet` is initialized as a check, but no import criteria, audits or exemptions have been approved. The outstanding trust decisions are to select trusted audit sources and their criteria, review the locked crate set for audit coverage, and individually audit or accept each unaudited crate with recorded evidence. Until those decisions are made and committed as vet records, the vet check is expected to report unaudited dependencies. Do not grant blanket exemptions or treat a successful advisory/license check as a vet approval.
+**Private development.** The [checker](../scripts/private_deny.py) validates names, manifest paths, workspace membership, local origin and disabled publication against the approved Mira packages. It rejects outside path dependencies and any external package that cargo-deny would classify as private. It passes the same locked, all-feature metadata to cargo-deny with a temporary private-license setting. All other checks stay active. Use `--offline` with prefetched crates and an up-to-date local advisory database.
+
+**Release.** Run `cargo deny --locked check all` directly. It enforces workspace licensing. Keep publication blocked until the owner chooses a license and reviews redistribution of linked dependencies and images. [ADR 0004](adr/0004-baseline-selection.md) covers private use of the ten SDK versions in `deny.toml`. Recheck each archive and license file on upgrade. Keep the [CDLA agreement](../notices/CDLA-Permissive-2.0.txt) with shared trust data. Only the two reviewed `webpki-roots` versions have CDLA exceptions.
+
+**Audit imports.** Use `cargo vet --locked` with the [reviewed store](../supply-chain/). An unlocked refresh can pull additional records from the same sources. For a proposed update, use a disposable copy, verify source revisions, inspect violations and review each full audit and delta chain. Compare the resulting import diff with the approved scope before updating `approved.sha256`. CI checks the digests to catch accidental changes. Publisher trust, wildcard imports and blanket exemptions are outside the approval. Keep all uncovered versions visible in the [staged review](research/supply-chain-review.md#staged-review).
+
+Local path dependencies include the exact workspace package version. Update their version requirements alongside package version changes. See [M1-02](../plans/status.md#m1-supply-chain-checks) for unresolved policy findings.
+
+### Non-AI dependency isolation
+
+Run `python3 -B -m unittest scripts/test_check_non_ai_dependencies.py` and `python3 -B scripts/check_non_ai_dependencies.py` from the repository root. The [checker](../scripts/check_non_ai_dependencies.py) examines normal and build dependencies together in seven locked workspace graphs. It rejects known Infinity and RAP package names, empty graphs and malformed rows. Coverage is limited to the host target and selected features. Dev dependencies and the separate Infinity experiment are outside these checks.
 
 ## Application security defaults
 

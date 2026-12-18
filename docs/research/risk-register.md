@@ -19,6 +19,10 @@ Date: 2026-12-02. Severity is the consequence for adoption if the risk materiali
 
 Sources and commands are in the [baseline report](baseline-report.md), [dependency inventory](dependency-inventory.md), and [Infinity report](infinity-report.md).
 
+## M1 supply chain
+
+**High, open.** The [2026-12-18 checks](../../plans/status.md#m1-supply-chain-checks) cleared the three JSON advisory matches after patching. The approved [private policy](supply-chain-review.md) passes locally. Strict release checks still flag ten unpublished members under ADR 0004. The pinned audit selection leaves 355 versions without deployment evidence. Refreshing imports without review could extend trust. Verify checksums and use locked mode. The dependency reviewer must triage warnings and record audit coverage. Keep all checks enabled.
+
 ## M2 web foundations
 
 | ID | Severity | Exposure and evidence | Mitigation and responsible role | State |
