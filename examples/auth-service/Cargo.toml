@@ -14,7 +14,7 @@ required-features = ["surrealdb"]
 surrealdb = ["dep:mira-example-support", "dep:mira", "dep:axum", "dep:tokio"]
 
 [dependencies]
-mira-example-support = { path = "../support", features = ["surrealdb"], optional = true }
-mira = { path = "../../crates/mira", optional = true }
+mira-example-support = { version = "=0.1.0", path = "../support", features = ["surrealdb"], optional = true }
+mira = { version = "=0.1.0", path = "../../crates/mira", optional = true }
 axum = { workspace = true, features = ["json"], optional = true }
 tokio = { workspace = true, features = ["macros", "rt", "time"], optional = true }

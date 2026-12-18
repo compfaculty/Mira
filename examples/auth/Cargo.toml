@@ -15,15 +15,15 @@ surrealdb = [
 
 [dependencies]
 axum = { workspace = true, features = ["json"], optional = true }
-mira = { path = "../../crates/mira", optional = true }
-mira-example-support = { path = "../support", features = ["totp"], optional = true }
+mira = { version = "=0.1.0", path = "../../crates/mira", optional = true }
+mira-example-support = { version = "=0.1.0", path = "../support", features = ["totp"], optional = true }
 surrealdb = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["macros", "rt", "time", "fs", "io-util"], optional = true }
 rand = { version = "=0.10.4", optional = true }
 hex = { version = "=0.4.3", optional = true }
 sha2 = { version = "=0.10.9", optional = true }
 serde = { version = "=1.0.230", features = ["derive"], optional = true }
-serde_json = { version = "=1.0.154", optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 base64 = { version = "=0.22.1", optional = true }
 aws-lc-rs = { version = "=1.19.0", default-features = false, optional = true }
 zeroize = { version = "=1.9.2", optional = true }

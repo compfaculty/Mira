@@ -13,7 +13,7 @@ totp = ["surrealdb", "mira/admin", "dep:aws-lc-rs", "dep:qrcode", "dep:totp-rs",
 axum = { workspace = true, optional = true }
 aws-lc-rs = { version = "=1.19.0", default-features = false, optional = true }
 hex = { version = "=0.4.3", optional = true }
-mira = { optional = true, path = "../../crates/mira" }
+mira = { version = "=0.1.0", optional = true, path = "../../crates/mira" }
 qrcode = { version = "=0.14.1", default-features = false, features = ["svg"], optional = true }
 rand = { version = "=0.10.4", optional = true }
 serde = { version = "=1.0.230", features = ["derive"], optional = true }

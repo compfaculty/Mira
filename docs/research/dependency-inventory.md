@@ -2,6 +2,10 @@
 
 Date: 2026-12-02. See the [source ledger](baseline-report.md#provenance), [risk register](risk-register.md), and [proposed decision](../adr/0004-baseline-selection.md).
 
+## Workspace JSON patch
+
+On 2026-12-18 the workspace updated its four exact `serde_json` requirements from 1.0.154 to 1.0.157. The original lock matched RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. Only the package version and checksum changed in the root lock. The crates.io archive SHA-256 matched `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc`, already recorded by the isolated Infinity experiment. The manifest comparison found no runtime dependency or feature changes. The updated build script writes versioned private module files under Cargo's `OUT_DIR`. [Retest and outstanding findings](../../plans/status.md#m1-supply-chain-checks)
+
 ## Resolved profiles
 
 These are Linux ARM64 scratch consumer graphs from Cargo metadata. Counts include the scratch package and any packages retained in its filtered graph. Build targets and proc macros identify execution surfaces and can overlap packages. They do not measure runtime size. All eight `cargo metadata` and `cargo tree` calls exited 0. The selected remote SDK profile excluded `surrealdb-engine-local` and `surrealdb-core`.
