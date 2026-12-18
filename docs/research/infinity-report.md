@@ -8,7 +8,7 @@ Date: 2026-12-02. Reviewed `infinity-agent-core-v0.2.0` at `97c2f06ea4715bd62577
 |---|---|---|
 | Local embedding | `system/builder.rs:331` exposes `AgentSystemBuilder::new_local` with conversation and state stores and an injected model. `system/local/launch.rs` exposes startup, thread attachment and shutdown. The provider protocol crate supplies a feature-gated mock model. | Run a no-cloud integration with a deterministic mock provider; check lifecycle and resource use. |
 | Persistence | `traits.rs` separates `ConversationStore` and `StateStore`. `event_processor.rs:627` appends history before adding processed message IDs and discards errors from the latter. The supplied local stores are in-memory. | Demonstrate durable restart and receive-side deduplication through a SurrealDB-backed adapter. Persist enough definition metadata to reconstruct the model profile and allowed tools on restart. |
-| Flow control | `system/local/sender.rs:36` uses an unbounded Tokio channel. `system/local/driver.rs` uses cancellation signals for in-flight steps. | Verify admission control, worker resource bounds, timeout propagation and cancellation with pending tool calls. |
+| Flow control | `system/local/sender.rs:36` uses an unbounded Tokio channel. `system/local/driver.rs` uses cancellation signals for in-flight steps. | [Host submissions](#m5-02-bounded-host-inputs) are bounded in the fixture. Verify internal traffic and observer backlogs before production use. |
 | Tool boundary | `system/builder.rs` enables built-ins by default and exposes `without_builtin_tools`. Provider, tool, and RAP capabilities are separate extension surfaces. | Register only specific typed tools behind Mira policy and test budget reservation, decision expiry, replays, stale authorization and cancellation. |
 | Operational storage | `infinity-daemon/src/session_store.rs` persists daemon session metadata via a file write. Daemon and sandbox profiles have additional build and infrastructure requirements. | Decide on an adapter deployment only after the core conformance checks. Record storage upgrade and export procedures. |
 
@@ -89,9 +89,9 @@ docker run --rm --pull never --platform linux/arm64 --network none \
   --workdir /source/experiments/infinity-local "$image" timeout 360 cargo test --offline --locked -j 3 --test local
 ```
 
-Expect 12 passing tests, including nine policy tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
+Expect 15 passing tests, including three host input tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
 
-For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 18 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
+For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 21 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
 
 ```sh
 timeout 360 bash -ec '
@@ -156,3 +156,13 @@ tar -xOf "$archive" infinity-agent-core-0.2.0/src/default_prompt.md | shasum -a 
 Set `archive` to the cached crate file. Review the prompt contents and the formatter in `src/event_processor.rs` on upgrades. Never refresh the digest automatically. The upstream coding prompt describes capabilities absent from this mock. Matching it establishes fixture compatibility only. Production use still needs an approved application prompt, tool policy and runtime dependency review.
 
 The durable feature now depends directly on the already locked `sha2 0.10.9`. The archive matched the locked checksum. The only lock change is the root package dependency edge. Comparing unique package, version and feature sets for Linux ARM64 before and after showed no changes in either experiment profile. The framework workspace remains independent.
+
+## M5-02 bounded host inputs
+
+With the provider stalled, the pinned local handle accepted a second user message. The active-system semaphore did not limit submissions inside that system. The [host gate](../../experiments/infinity-local/tests/local/inputs.rs) now owns the handle used by durable preparation and shared restoration. There is no waiting queue in the gate. The two-batch lifetime cap matches the recovery workload. It remains in force even if a stale event appears, because Infinity 0.2.0 completion events carry no input ID.
+
+During restoration the host replays the checkpointed user input before the verified tool result, then repeats that result before the confirmation question. Both pairs pass envelope validation before the host grants a model slot. The host supplies the duplicate from known state. The gate cannot prove a delivery will be skipped. The durable request check independently verifies the expected conversation. A missing input ID remains a separate negative test.
+
+The stalled-provider test offers 64 extra submissions. All return busy before the admission callback. The following accepted request contains only the first exchange and the new question. The test then checks lifetime exhaustion and shutdown. Other cases cover malformed envelopes, cancellation of a pending wait and a duplicate-only round with no completion. See the [recovery rules](../specs/execution.md#bounded-host-input-admission).
+
+The bound applies to submissions through one exclusive handle, including the host's redeliveries. It does not bound the runtime's internal tool callbacks, child messages, retries, event subscribers or the number of new handles a different embedding could create. Production use needs separate limits and evidence for those paths.

@@ -8,6 +8,10 @@ mod durable;
 #[path = "../../../crates/mira-execution/tests/support/server.rs"]
 mod server;
 
+#[path = "local/inputs.rs"]
+mod inputs;
+use inputs::RootInputs;
+
 #[path = "local/policy.rs"]
 mod policy;
 
@@ -218,16 +222,15 @@ async fn restore(
         .without_builtin_tools()
         .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
         .start();
-    let mut thread = system.thread_handle(&id).await.unwrap().unwrap();
+    let thread = system.thread_handle(&id).await.unwrap().unwrap();
     assert!(
         matches!(thread.replay().history.last(), Some(InfinityMessage::ToolCall { call: pending, .. })
         if pending.id == call.to_string() && pending.function.name == ACTION)
     );
-    thread
-        .send(InputMessage::user_text(id.clone(), "double 21"), "input-1")
-        .await
-        .unwrap();
+    let mut inputs = RootInputs::new(thread);
+    let original_input = (InputMessage::user_text(id.clone(), "double 21"), "input-1");
     if recovery == Recovery::LostInputId {
+        inputs.submit(original_input, None, || {}).await.unwrap();
         let request = timeout(Duration::from_secs(4), control.next_request())
             .await
             .expect("restored provider request");
@@ -242,7 +245,7 @@ async fn restore(
         );
         control.send_text("interrupted");
         control.finish();
-        finish(&mut thread).await;
+        inputs.finish().await.unwrap();
         system.shutdown().await;
         return None;
     }
@@ -262,8 +265,12 @@ async fn restore(
     expected.push(Message::User {
         content: vec![UserContent::ToolResult(result.clone())],
     });
-    admit("result-1", expected.clone());
-    thread.send(response.clone(), "result-1").await.unwrap();
+    inputs
+        .submit((response.clone(), "result-1"), Some(original_input), || {
+            admit("result-1", expected.clone())
+        })
+        .await
+        .unwrap();
     let request = timeout(Duration::from_secs(4), control.next_request())
         .await
         .expect("restored provider request");
@@ -283,7 +290,7 @@ async fn restore(
     control.send_text("42");
     control.finish_with_usage(Some(policy::usage(&request, 2)));
     let result_request = request;
-    finish(&mut thread).await;
+    inputs.finish().await.unwrap();
     // Infinity stores result identity in history, separately from input IDs.
     assert!(
         history
@@ -294,14 +301,16 @@ async fn restore(
                 .tool_result()
                 .is_some_and(|result| result.id == CALL))
     );
-    thread.send(response, "result-redelivery").await.unwrap();
     // A fresh input is a barrier behind the redelivery on the same queue.
     // The synthetic host supplied the preceding assistant reply itself.
     expected.push(Message::assistant("42"));
     expected.push(Message::user("confirm"));
-    admit("input-2", expected);
-    thread
-        .send(InputMessage::user_text(id.clone(), "confirm"), "input-2")
+    inputs
+        .submit(
+            (InputMessage::user_text(id.clone(), "confirm"), "input-2"),
+            Some((response, "result-redelivery")),
+            || admit("input-2", expected),
+        )
         .await
         .unwrap();
     let request = timeout(Duration::from_secs(4), control.next_request())
@@ -310,7 +319,7 @@ async fn restore(
     assert_eq!(request.chat_history.last(), Some(&Message::user("confirm")));
     control.send_text("confirmed");
     control.finish_with_usage(Some(policy::usage(&request, 9)));
-    finish(&mut thread).await;
+    inputs.finish().await.unwrap();
     system.shutdown().await;
     assert!(control.try_next_request().is_none());
     let messages = history.thread_messages(&id).unwrap();

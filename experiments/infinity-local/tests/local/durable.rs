@@ -96,7 +96,7 @@ fn validate(run: &AgentRun, turn: &AgentTurn) -> Result<Snapshot, JobError> {
 
 struct Pending {
     system: LaunchingSystem<InMemoryConversationStore, InMemoryStateStore, NoRapHttp>,
-    thread: ThreadHandle,
+    inputs: RootInputs,
     run: AgentRun,
     _permit: OwnedSemaphorePermit,
 }
@@ -144,7 +144,7 @@ async fn prepare(
         .without_builtin_tools()
         .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
         .start();
-    let mut thread = if let Some(scope) = resume {
+    let thread = if let Some(scope) = resume {
         // Rebuild the root solely from trusted redelivery identity. No history,
         // model response or in-memory Infinity state survived the interruption.
         let id: ThreadId = scope.scope()[2].into();
@@ -167,15 +167,21 @@ async fn prepare(
     };
     let id = thread.thread_id().to_owned();
     let run = AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap();
-    if store.is_some() {
-        admission.bind(&run).unwrap();
-        admission
-            .allow_thread("input-1.round-1", vec![Message::user(TEXT)])
-            .unwrap();
-    }
     tool.grant.lock().unwrap().thread = Some(id.clone());
-    thread
-        .send(InputMessage::user_text(id.clone(), TEXT), INPUT)
+    let mut inputs = RootInputs::new(thread);
+    inputs
+        .submit(
+            (InputMessage::user_text(id.clone(), TEXT), INPUT),
+            None,
+            || {
+                if store.is_some() {
+                    admission.bind(&run).unwrap();
+                    admission
+                        .allow_thread("input-1.round-1", vec![Message::user(TEXT)])
+                        .unwrap();
+                }
+            },
+        )
         .await
         .unwrap();
     let request = if let Some(mut control) = control {
@@ -198,7 +204,7 @@ async fn prepare(
     } else {
         None
     };
-    finish(&mut thread).await;
+    inputs.finish().await.unwrap();
     let (call, argument) = timeout(TIMEOUT, rx.recv())
         .await
         .expect("settled tool call must be recovered")
@@ -234,7 +240,7 @@ async fn prepare(
     Ok((
         Pending {
             system,
-            thread,
+            inputs,
             run,
             _permit: permit,
         },
@@ -259,7 +265,7 @@ impl Pending {
     async fn stop(self) -> AgentRun {
         assert!(!self.system.is_idle());
         self.system.shutdown().await;
-        assert!(self.thread.events.is_closed());
+        assert!(self.inputs.events_closed());
         self.run
     }
 }

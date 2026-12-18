@@ -126,7 +126,7 @@ fn metered(left: Balance) -> (Metered, MockModelController) {
 
 // For this text-only fixture a request token is one serialized byte. Do not
 // use this convention to estimate tokens or prices for a real provider.
-fn encoded_size(value: &impl Serialize) -> Result<u64, CompletionError> {
+pub(super) fn encoded_size(value: &impl Serialize) -> Result<u64, CompletionError> {
     let mut bytes = [0u8; CONTEXT];
     let mut cursor = std::io::Cursor::new(bytes.as_mut_slice());
     serde_json::to_writer(&mut cursor, value).map_err(|_| denied())?;
