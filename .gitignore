@@ -10,3 +10,6 @@
 .DS_Store
 Thumbs.db
 /experiments/infinity-local/target/
+/python/.venv/
+__pycache__/
+.pytest_cache/

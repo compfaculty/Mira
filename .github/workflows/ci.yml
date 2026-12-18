@@ -9,6 +9,25 @@ permissions:
   contents: read
 
 jobs:
+  python:
+    name: Python tooling
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned uv
+        if: matrix.tool == 'cargo-deny'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.15"
+          enable-cache: false
+      - name: Install locked test wheels
+        run: uv sync --project python --locked --no-build
+      - name: Run offline unit tests
+        run: uv run --project python --locked --offline pytest python/tests
+
   shutdown:
     name: Graceful shutdown integration
     runs-on: ubuntu-24.04
@@ -19,6 +38,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install pinned uv
+        if: matrix.tool == 'cargo-deny'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.15"
+          enable-cache: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install --no-self-update --no-update
 
@@ -26,7 +51,7 @@ jobs:
         run: cargo fetch --locked
 
       - name: Run graceful shutdown regression suite offline
-        run: python3 -B crates/mira/tests/shutdown.py
+        run: uv run --project python --locked --no-dev python -B -m python.mira_tools.integration.server.shutdown
 
   checks:
     name: Rust checks
@@ -38,6 +63,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install pinned uv
+        if: matrix.tool == 'cargo-deny'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.15"
+          enable-cache: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install --no-self-update --no-update
 
@@ -47,9 +78,6 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Test example environment files
-        run: python3 -B examples/tests/test_env.py
-
       - name: Run tests
         run: cargo test --workspace --locked
 
@@ -57,7 +85,7 @@ jobs:
         run: |
           cargo fetch --locked
           cargo build --locked --offline -p mira-cli
-          python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+          uv run --project python --locked --no-dev python -B -m python.mira_tools.integration.cli.scaffold target/debug/mira
 
   pebble-totp:
     name: Live Pebble TOTP integration
@@ -69,7 +97,7 @@ jobs:
       run:
         shell: bash
     env:
-      RUST_IMAGE: rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
+      RUST_IMAGE: mira-python-runtime:ci
       RUST_TOOLCHAIN: 1.100.0-aarch64-unknown-linux-gnu
     steps:
       - name: Check out source
@@ -133,7 +161,7 @@ jobs:
         run: |
           cargo_cache="$RUNNER_TEMP/pebble-totp/cargo"
           mkdir -p "$cargo_cache"
-          docker pull --platform linux/arm64 "$RUST_IMAGE"
+          docker build --platform linux/arm64 --target python-runtime -t "$RUST_IMAGE" -f examples/docker/Dockerfile .
           docker run --rm --pull never --platform linux/arm64 \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
             --mount "type=bind,source=$cargo_cache,target=/cargo" \
@@ -149,7 +177,7 @@ jobs:
             --mount "type=bind,source=$test_dir/fixtures,target=/fixtures,readonly" \
             --mount "type=bind,source=$test_dir/cargo/registry,target=/cargo/registry,readonly" \
             --env CARGO_HOME=/cargo --env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" \
-            --workdir /source "$RUST_IMAGE" python3 -B crates/mira/tests/acme_pebble_auth.py \
+            --workdir /source "$RUST_IMAGE" python3 -B -m python.mira_tools.integration.server.acme_pebble_auth \
             /fixtures/pebble /fixtures/pebble-challtestsrv /fixtures/surreal
 
       - name: Verify execution, database restart and example applications
@@ -166,8 +194,8 @@ jobs:
               examples=(-p mira-auth-cookbook -p mira-example-auth -p mira-example-bookstore --features surrealdb --locked --offline -j 2)
               cargo test "${examples[@]}"
               cargo build "${examples[@]}"
-              python3 -B examples/tests/live.py /fixtures/surreal /tmp/target/debug
-              python3 -B examples/auth/tests/live_auth.py /fixtures/surreal /tmp/target/debug
+              python3 -B -m python.mira_tools.integration.examples.live /fixtures/surreal /tmp/target/debug
+              python3 -B -m python.mira_tools.integration.examples.live_auth /fixtures/surreal /tmp/target/debug
               suite=(cargo test -p mira-execution --features surrealdb --locked --offline -j 2)
               "${suite[@]}"
               "${suite[@]}" --test surreal_restart -- --ignored --test-threads=1 --format pretty --color never | tee /tmp/restarts

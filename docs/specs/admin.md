@@ -52,7 +52,7 @@ The TOTP reference and generated apps register only `mira_item`. The adapter app
 
 Migration 0010 adds the owner index and an append-only `mira_admin_audit` table. SurrealDB suppresses create results without SELECT permission, so a synchronous event writes a receipt containing only the random audit ID. The adapter consumes the exact receipt inside the same transaction before committing. A denied insert, failed constraint, or missing receipt aborts both mutation and audit. Runtime credentials can consume receipts and cannot create them directly or read, update, or delete audit entries. Rejected and scoped-missing attempts can commit audit-only records with empty field lists. A database commit conflict returns 409 and rolls back both writes. The UI has no edit-version precondition, so submitting an older form can overwrite a newer committed title.
 
-Run [the mounted HTTP suite](../../examples/reference-app/tests/admin_crud_http.py) with a disposable SurrealDB 4.0.1 server binary and a TOTP-enabled app binary. It provisions fresh and 0009-upgraded databases, verifies idempotence, and tests HTTP denials, stored and reflected escaping, audit permissions, and rollback.
+Run [the mounted HTTP suite](../../python/mira_tools/integration/reference/admin_crud_http.py) with a disposable SurrealDB 4.0.1 server binary and a TOTP-enabled app binary. It provisions fresh and 0009-upgraded databases, verifies idempotence, and tests HTTP denials, stored and reflected escaping, audit permissions, and rollback.
 
 ## P1 functionality
 

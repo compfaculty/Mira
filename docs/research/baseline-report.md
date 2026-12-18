@@ -61,7 +61,7 @@ The remaining dimensions are Rust implementation quality (20), security (20), te
 
 ## Database comparison
 
-The [reproduction fixture](m0-record-checks.py) ran on Linux ARM64 using SurrealDB `4.0.1` with SurrealKV `sync=every` and PostgreSQL `17.11`. The containers published no ports, had no host bind mounts, and ran with `--network none`. The fixtures use two synthetic principals, record references or foreign keys, one persisted job, and one waiting workflow.
+The [reproduction fixture](../../python/mira_tools/research/m0_record_checks.py) ran on Linux ARM64 using SurrealDB `4.0.1` with SurrealKV `sync=every` and PostgreSQL `17.11`. The containers published no ports, had no host bind mounts, and ran with `--network none`. The fixtures use two synthetic principals, record references or foreign keys, one persisted job, and one waiting workflow.
 
 | Check | SurrealDB | PostgreSQL |
 |---|---|---|
@@ -91,8 +91,8 @@ docker run -d --name mira-m0-postgres --network none --security-opt no-new-privi
   --label org.mira.m0-fixture=postgres \
   -e POSTGRES_USER=m0 -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" -e POSTGRES_DB=m0 \
   postgres@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
-python3 docs/research/m0-record-checks.py surrealdb mira-m0-surreal
-python3 docs/research/m0-record-checks.py postgres mira-m0-postgres
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.research.m0_record_checks surrealdb mira-m0-surreal
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.research.m0_record_checks postgres mira-m0-postgres
 ```
 
 The SurrealDB fixture uses the curl client only inside the database container's network namespace for synthetic record sign-in. See the [dependency inventory](dependency-inventory.md) for the toolchain, offline Cargo commands, outcomes, and limits.

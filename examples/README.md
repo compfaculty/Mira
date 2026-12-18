@@ -16,7 +16,7 @@ The tutorials run independently. The bookstore embeds its own account routes. It
 
 ## Local environment files
 
-The REST tutorial needs no configuration. For the auth service, bookstore and five cookbook recipes, use Python 3.11+ from the checkout root. For example, to set up JWT, run this once.
+The REST tutorial needs no configuration. For the auth service, bookstore and five cookbook recipes, use Python 3.15+ from the checkout root. For example, to set up JWT, run this once.
 
 ```sh
 python3 examples/run.py jwt init
@@ -77,11 +77,11 @@ The apps use the same local cookie name as the reference app. Sign out before sw
 
 ## Reproduce the live tests
 
-On an isolated Linux ARM64 runner, set `SURREAL` to the absolute path of the verified server executable. Leave ports 3000 and 8800 free. The harness starts a temporary database, migrates twice, generates separate credentials and tears down both processes. Use Python 3.11 or later.
+On an isolated Linux ARM64 runner, set `SURREAL` to the absolute path of the verified server executable. Leave ports 3000 and 8800 free. The harness starts a temporary database, migrates twice, generates separate credentials and tears down both processes. Use Python 3.15 or later.
 
 ```sh
 cargo build --locked -p mira-example-auth -p mira-example-bookstore --features surrealdb
-python3 -B examples/tests/live.py "$SURREAL" target/debug
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.examples.live "$SURREAL" target/debug
 ```
 
 Expect `auth passed` followed by `bookstore passed`. The private-fixture CI job runs the same checks with external networking disabled.

@@ -3,7 +3,7 @@ use super::*;
 // The external fixture provides a disposable CA and drives the listeners.
 // Only the test binary can point the ACME client at that CA.
 #[tokio::test]
-#[ignore = "run through crates/mira/tests/acme.py with Pebble"]
+#[ignore = "run through python3 -B -m python.mira_tools.integration.server.acme with Pebble"]
 async fn fixture_server() {
     let get = |name| env::var(name).expect("fixture setting");
     let name = get("MIRA_FIXTURE_NAME");

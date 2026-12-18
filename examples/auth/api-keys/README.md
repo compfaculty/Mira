@@ -31,4 +31,4 @@ Pass the key as `Authorization: Bearer <key>`. A cookie alone cannot open `GET /
 
 The [handlers](main.rs) check ownership independently for every management action. The [schema](schema.surql) indexes a SHA-256 digest of a high-entropy secret. Keys expire 24 hours after issuance or rotation. An expired key cannot rotate. Cookie logout does not revoke machine credentials. Avoid putting secrets in URLs or logs.
 
-After the [test build](../README.md#try-a-recipe-with-disposable-data), run `python3 -B examples/auth/tests/live_auth.py "$SURREAL" target/debug api-keys`. It checks scope, pagination, owner isolation, rotation, deletion and expiry.
+After the [test build](../README.md#try-a-recipe-with-disposable-data), run `uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.examples.live_auth "$SURREAL" target/debug api-keys`. It checks scope, pagination, owner isolation, rotation, deletion and expiry.

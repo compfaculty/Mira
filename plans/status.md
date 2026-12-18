@@ -34,7 +34,7 @@ Migration 0009 passed fresh install, upgrade and replay checks. [Shared HTTPS pa
 
 ### M2 minimal app scaffold
 
-The [CLI smoke test](../crates/mira-cli/tests/scaffold.py) verified loopback liveness and the generated route tutorial. The reference app and scaffold reject unsupported commands before HTTP startup.
+The [CLI smoke test](../python/mira_tools/integration/cli/scaffold.py) verified loopback liveness and the generated route tutorial. The reference app and scaffold reject unsupported commands before HTTP startup.
 
 ### Standalone app and tutorial verification
 
@@ -60,7 +60,7 @@ The [hosted ARM64 job at 860a9d8](https://github.com/compfaculty/Mira/actions/ru
 
 ### M2 graceful shutdown
 
-The [shutdown suite](../crates/mira/tests/shutdown.py) passed locally for loopback, supplied certificates, reverse proxy and ACME. It checked request draining on SIGINT and deadline enforcement on SIGTERM. Hosted confirmation is pending.
+The [shutdown suite](../python/mira_tools/integration/server/shutdown.py) passed locally for loopback, supplied certificates, reverse proxy and ACME. It checked request draining on SIGINT and deadline enforcement on SIGTERM. Hosted confirmation is pending.
 
 ## M3-01 admin metadata registration
 

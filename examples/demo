@@ -13,7 +13,7 @@ case "${1:-rest-api}" in
     client)
         case "${2:-}" in
             jwt|rbac|api-keys|mfa|account-recovery)
-                exec docker compose exec -T -e MIRA_OUTBOX=/tmp/demo/mail app python3 -B auth/client.py "$2" ;;
+                exec docker compose exec -T -e MIRA_OUTBOX=/tmp/demo/mail app python3 -B -m python.mira_tools.examples.client "$2" ;;
             *) echo 'Specify the running recipe, for example ./examples/demo client jwt' >&2; exit 2 ;;
         esac ;;
     down) exec docker compose down ;;

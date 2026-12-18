@@ -31,4 +31,4 @@ To use a real authenticator with a disposable account, follow the [shared enroll
 
 The [vault handler](main.rs) checks the presented cookie against a completed session. The [shared TOTP implementation](../../reference-app/src/totp.rs) handles setup, replay prevention, recovery and factor reset. Enrollment is a prerequisite for the vault, not an administrator role.
 
-After the [test build](../README.md#try-a-recipe-with-disposable-data), run `python3 -B examples/auth/tests/live_auth.py "$SURREAL" target/debug mfa`. It checks pre-enrollment denial, pending and replaced sessions, successful codes and recovery-code replay.
+After the [test build](../README.md#try-a-recipe-with-disposable-data), run `uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.examples.live_auth "$SURREAL" target/debug mfa`. It checks pre-enrollment denial, pending and replaced sessions, successful codes and recovery-code replay.

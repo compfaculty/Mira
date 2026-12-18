@@ -14,7 +14,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python3", "-B", "start.py", "health"]
+      test: ["CMD", "python3", "-B", "-m", "python.mira_tools.docker.start", "health"]
       interval: 3s
       timeout: 3s
       retries: 12

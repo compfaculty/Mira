@@ -32,4 +32,4 @@ In a second terminal run `python3 examples/run.py rbac client`. Follow two users
 
 The [handlers](main.rs) bind the caller and notebook to the same database operation. The [schema](schema.surql) limits each role list to 100 entries. The owner is immutable. Missing sessions return 401. A denied action and a missing record both return 404. Membership applies only to that notebook.
 
-After the [test build](../README.md#try-a-recipe-with-disposable-data), run `python3 -B examples/auth/tests/live_auth.py "$SURREAL" target/debug rbac`. The test checks role escalation, an unrelated notebook, removal and unchanged data after a denied edit.
+After the [test build](../README.md#try-a-recipe-with-disposable-data), run `uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.examples.live_auth "$SURREAL" target/debug rbac`. The test checks role escalation, an unrelated notebook, removal and unchanged data after a denied edit.

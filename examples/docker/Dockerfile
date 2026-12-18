@@ -1,3 +1,14 @@
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+FROM rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS python-install
+COPY --from=uv /uv /usr/local/bin/uv
+COPY python/.python-version /tmp/.python-version
+RUN UV_PYTHON_BIN_DIR=/opt/python/bin uv python install --default --install-dir /opt/python "$(cat /tmp/.python-version)" && \
+    /opt/python/bin/python3 -c 'import platform, ssl; assert platform.python_version() == open("/tmp/.python-version").read().strip()'
+
+FROM rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS python-runtime
+COPY --from=python-install /opt/python /opt/python
+ENV PATH="/opt/python/bin:${PATH}"
+
 FROM rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS base
 WORKDIR /source
 ENV CARGO_PROFILE_DEV_DEBUG=0
@@ -19,13 +30,16 @@ RUN --network=none --mount=type=cache,target=/usr/local/cargo/registry --mount=t
       *) exit 1 ;; \
     esac
 
-FROM rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
+FROM python-runtime
 WORKDIR /demo
 COPY notices/CDLA-Permissive-2.0.txt /demo/notices/
 COPY --from=build /bin-out/ /demo/
-COPY examples/docker/start.py .
-COPY examples/auth/client.py auth/
-COPY examples/reference-app/tests/session_http.py examples/reference-app/tests/totp_http.py reference-app/tests/
+COPY python/__init__.py python/
+COPY python/mira_tools/__init__.py python/mira_tools/
+COPY python/mira_tools/docker/__init__.py python/mira_tools/docker/start.py python/mira_tools/docker/
+COPY python/mira_tools/examples/__init__.py python/mira_tools/examples/client.py python/mira_tools/examples/
+COPY python/mira_tools/integration/__init__.py python/mira_tools/integration/
+COPY python/mira_tools/integration/reference/__init__.py python/mira_tools/integration/reference/session_http.py python/mira_tools/integration/reference/totp_http.py python/mira_tools/integration/reference/
 USER 65534:65534
-ENTRYPOINT ["python3","-B","start.py"]
+ENTRYPOINT ["python3","-B","-m","python.mira_tools.docker.start"]
 CMD ["rest-api"]

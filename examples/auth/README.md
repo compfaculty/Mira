@@ -14,14 +14,14 @@ These five runnable Rust applications extend the [session service](../auth-servi
 
 ## Try a recipe with disposable data
 
-Run from the checkout root on an isolated Linux ARM64 runner with the pinned Rust toolchain, Python 3.11+ and the [verified patched SurrealDB binary](../../docs/adr/0004-baseline-selection.md). Set `SURREAL` to its absolute path. Leave loopback ports 3000 and 8800 free. No external accounts, email delivery or paid APIs are involved.
+Run from the checkout root on an isolated Linux ARM64 runner with the pinned Rust toolchain, Python 3.15+ and the [verified patched SurrealDB binary](../../docs/adr/0004-baseline-selection.md). Set `SURREAL` to its absolute path. Leave loopback ports 3000 and 8800 free. No external accounts, email delivery or paid APIs are involved.
 
 ```sh
 cargo build --locked -p mira-auth-cookbook --features surrealdb
-python3 -B examples/auth/tests/live_auth.py "$SURREAL" target/debug --walkthroughs rbac
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.examples.live_auth "$SURREAL" target/debug --walkthroughs rbac
 ```
 
-The [runner](tests/live_auth.py) starts a disposable database, applies migrations twice, creates separate migration and runtime credentials, launches the selected binary, runs the [Python client](client.py) and stops the processes. Omit `rbac` to try all five. The client prints HTTP statuses and intentionally exercises denials. Credentials stay in memory except for the recovery recipe's private test mailbox.
+The [runner](../../python/mira_tools/integration/examples/live_auth.py) starts a disposable database, applies migrations twice, creates separate migration and runtime credentials, launches the selected binary, runs the [Python client](../../python/mira_tools/examples/client.py) and stops the processes. Omit `rbac` to try all five. The client prints HTTP statuses and intentionally exercises denials. Credentials stay in memory except for the recovery recipe's private test mailbox.
 
 ## Run a server yourself
 
@@ -37,7 +37,7 @@ For manual requests, reuse the [auth service curl walkthrough](../auth-service/R
 
 ```sh
 cargo test --locked -p mira-auth-cookbook --features surrealdb
-python3 -B examples/auth/tests/live_auth.py "$SURREAL" target/debug
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.examples.live_auth "$SURREAL" target/debug
 ```
 
 The Rust tests cover token validation without a server. The second command exercises all five binaries against real HTTP and SurrealDB, including denied requests and concurrent operations. Append a recipe name to narrow the run. The CI private-fixture job uses the same suite.

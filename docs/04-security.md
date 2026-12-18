@@ -24,15 +24,15 @@ cargo install --locked cargo-audit --version 0.22.0
 cargo install --locked cargo-deny --version 0.22.2
 cargo install --locked cargo-vet --version 0.10.2
 cargo audit --file Cargo.lock
-python3 -B -m unittest scripts/test_private_deny.py
-python3 -B scripts/private_deny.py
+uv run --project python --locked pytest python/tests/checks/test_private_deny.py
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.checks.private_deny
 sha256sum -c supply-chain/approved.sha256
 cargo vet --locked
 ```
 
 `cargo audit --file Cargo.lock` checks known advisories. Record the database revision and date with the result. On macOS, use `shasum -a 256 -c supply-chain/approved.sha256` for the checksum step.
 
-**Private development.** The [checker](../scripts/private_deny.py) validates names, manifest paths, workspace membership, local origin and disabled publication against the approved Mira packages. It rejects outside path dependencies and any external package that cargo-deny would classify as private. It passes the same locked, all-feature metadata to cargo-deny with a temporary private-license setting. All other checks stay active. Use `--offline` with prefetched crates and an up-to-date local advisory database.
+**Private development.** The [checker](../python/mira_tools/checks/private_deny.py) validates names, manifest paths, workspace membership, local origin and disabled publication against the approved Mira packages. It rejects outside path dependencies and any external package that cargo-deny would classify as private. It passes the same locked, all-feature metadata to cargo-deny with a temporary private-license setting. All other checks stay active. Use `--offline` with prefetched crates and an up-to-date local advisory database.
 
 **Release.** Run `cargo deny --locked check all` directly. It enforces workspace licensing. Keep publication blocked until the owner chooses a license and reviews redistribution of linked dependencies and images. [ADR 0004](adr/0004-baseline-selection.md) covers private use of the ten SDK versions in `deny.toml`. Recheck each archive and license file on upgrade. Keep the [CDLA agreement](../notices/CDLA-Permissive-2.0.txt) with shared trust data. Only the two reviewed `webpki-roots` versions have CDLA exceptions.
 
@@ -42,7 +42,7 @@ Local path dependencies include the exact workspace package version. Update thei
 
 ### Non-AI dependency isolation
 
-Run `python3 -B -m unittest scripts/test_check_non_ai_dependencies.py` and `python3 -B scripts/check_non_ai_dependencies.py` from the repository root. The [checker](../scripts/check_non_ai_dependencies.py) examines normal and build dependencies together in seven locked workspace graphs. It rejects known Infinity and RAP package names, empty graphs and malformed rows. Coverage is limited to the host target and selected features. Dev dependencies and the separate Infinity experiment are outside these checks.
+Run `uv run --project python --locked pytest python/tests/checks/test_check_non_ai_dependencies.py` and `uv run --project python --locked --no-dev python3 -B -m python.mira_tools.checks.check_non_ai_dependencies` from the repository root. The [checker](../python/mira_tools/checks/check_non_ai_dependencies.py) examines normal and build dependencies together in seven locked workspace graphs. It rejects known Infinity and RAP package names, empty graphs and malformed rows. Coverage is limited to the host target and selected features. Dev dependencies and the separate Infinity experiment are outside these checks.
 
 ## Application security defaults
 

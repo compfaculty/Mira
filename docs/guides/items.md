@@ -63,10 +63,10 @@ The first title prints without surrounding spaces. The second comes back from th
 
 ## Prove that Bob cannot edit Alice's item
 
-Provision `bob` in the same database. Supply both fixture passwords via `MIRA_TEST_ALICE_PASSWORD` and `MIRA_TEST_BOB_PASSWORD` to the test process. From the checkout run the [two-user exercise](../../examples/reference-app/tests/session_http.py).
+Provision `bob` in the same database. Supply both fixture passwords via `MIRA_TEST_ALICE_PASSWORD` and `MIRA_TEST_BOB_PASSWORD` to the test process. From the checkout run the [two-user exercise](../../python/mira_tools/integration/reference/session_http.py).
 
 ```sh
-python3 -B examples/reference-app/tests/session_http.py
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.reference.session_http
 ```
 
 Bob gets 404 on read, update and delete while Alice's item still exists. In [items.rs](../../examples/reference-app/src/items.rs), `Principal(owner)` supplies the identity. The database checks ownership in the update itself. When adding a field, keep that condition and leave the owner out of the editable JSON.

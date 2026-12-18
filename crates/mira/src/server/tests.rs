@@ -8,7 +8,7 @@ use axum::{
 use super::Server;
 
 #[tokio::test]
-#[ignore = "run through crates/mira/tests/shutdown.py"]
+#[ignore = "run through python3 -B -m python.mira_tools.integration.server.shutdown"]
 async fn shutdown_fixture() {
     async fn upload(request: Request) -> Result<Bytes, StatusCode> {
         to_bytes(request.into_body(), 32)

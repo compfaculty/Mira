@@ -33,4 +33,4 @@ The [rotation statement](rotate.surql) stores digests and remembers up to 32 spe
 
 This deliberately narrow profile accepts only its own token format. It does not implement an OAuth authorization server, third-party verification or key discovery. See [JWT best practices](https://www.rfc-editor.org/rfc/rfc8725.html) and [refresh token protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-After the [test build](../README.md#try-a-recipe-with-disposable-data), run `python3 -B examples/auth/tests/live_auth.py "$SURREAL" target/debug jwt`. The suite independently checks the signature, tampering, replay, owner-only revocation, expiry and concurrent refresh.
+After the [test build](../README.md#try-a-recipe-with-disposable-data), run `uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.examples.live_auth "$SURREAL" target/debug jwt`. The suite independently checks the signature, tampering, replay, owner-only revocation, expiry and concurrent refresh.

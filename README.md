@@ -158,13 +158,13 @@ Titles are trimmed and must contain 1 to 100 characters. Requests without a vali
 To run the session denial-path test, provision synthetic users `alice` and `bob` in a disposable instance. Set `MIRA_TEST_ALICE_PASSWORD` and `MIRA_TEST_BOB_PASSWORD`, then run this command from the repository root with the app running on loopback.
 
 ```sh
-python3 -B examples/reference-app/tests/session_http.py
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.reference.session_http
 ```
 
 Run the HTTPS rate-limit regression against a freshly migrated disposable database using the same fixture credentials. The script starts two copies of the supplied binary, then restarts the app to verify persistence and refill.
 
 ```sh
-python3 -B examples/reference-app/tests/login_rate_limit.py /path/to/app-binary
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.reference.login_rate_limit /path/to/app-binary
 ```
 
 ### Enroll an authenticator app
@@ -200,7 +200,7 @@ Success returns 204, clears the cookie, and revokes the account's session, authe
 Run the enrollment, sign-in, recovery, and reset regression with fresh synthetic `alice` and `bob` accounts using the disposable session test fixture.
 
 ```sh
-python3 -B examples/reference-app/tests/totp_http.py
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.reference.totp_http
 ```
 
 ### Verify administrator access
@@ -218,14 +218,14 @@ Apply migration 0010 before serving the admin. Open **Items** from the index to 
 Run the disposable admin regression against the reference app or a generated app with `totp` enabled. Use fresh synthetic `alice` and `bob` users with `is_admin = true` only for `alice`. Set the fixture passwords as in the session test.
 
 ```sh
-python3 -B examples/reference-app/tests/admin_http.py
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.reference.admin_http
 ```
 
 The CRUD regression provisions and migrates its own disposable SurrealDB 4.0.1 database. Run it with both loopback ports 3000 and 8000 free.
 
 ```sh
-python3 -B examples/reference-app/tests/admin_crud_http.py /path/to/surreal target/debug/mira-reference-app
-python3 -B examples/reference-app/tests/admin_crud_http.py /path/to/surreal target/debug/mira-reference-app --upgrade
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.reference.admin_crud_http /path/to/surreal target/debug/mira-reference-app
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.reference.admin_crud_http /path/to/surreal target/debug/mira-reference-app --upgrade
 ```
 
 ### Run the TOTP admin flow over HTTPS
@@ -241,19 +241,19 @@ To run the admin HTTP regression over a disposable TLS listener, set `MIRA_TEST_
 On Linux, run the proxy regression against a TOTP-enabled binary with the same disposable database, synthetic admin and member accounts, and service credentials. The test starts a local TLS edge and uses separate loopback source addresses for the trusted proxy and direct backend client.
 
 ```sh
-python3 -B crates/mira/tests/proxy.py /path/to/app-binary --auth
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.server.proxy /path/to/app-binary --auth
 ```
 
 Run the ACME auth regression with a generated binary built with `--features totp,acme` and the same disposable database and synthetic accounts. Use an isolated environment with external network access disabled. The fixture creates its own CA and verifies the HTTP listener both before and after a valid cached certificate becomes available.
 
 ```sh
-python3 -B crates/mira/tests/acme_auth.py /path/to/app-binary
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.server.acme_auth /path/to/app-binary
 ```
 
 To test live issuance and sign-in in the same generated process, run the following in an isolated Linux environment with loopback available and external network access disabled. Use the pinned Rust toolchain with cached Cargo dependencies, OpenSSL, the Pebble v2.10.3 binaries, and the verified SurrealDB 4.0.1 binary. The fixture starts its own database on `127.0.0.1:8000`, which must be free.
 
 ```sh
-python3 -B crates/mira/tests/acme_pebble_auth.py \
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.server.acme_pebble_auth \
   /path/to/pebble /path/to/pebble-challtestsrv /path/to/surreal
 ```
 
@@ -271,10 +271,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo fetch --locked
 cargo build --locked --offline -p mira-cli
-python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira
+uv run --project python --locked --no-dev python3 -B -m python.mira_tools.integration.cli.scaffold target/debug/mira
 ```
 
-The scaffold check needs Python 3.11 or newer and port 3000 free. It verifies a fresh lockfile, loopback liveness and the generated README tutorial.
+The scaffold check needs Python 3.15 or newer and port 3000 free. It verifies a fresh lockfile, loopback liveness and the generated README tutorial.
 
 The [coverage snapshot](plans/status.md#mira-core-coverage-snapshot) measures the core library at the M1 baseline. See the [quality and release gates](docs/05-quality.md) for the broader verification plan.
 
