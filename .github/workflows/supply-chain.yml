@@ -10,22 +10,37 @@ permissions: {}
 
 jobs:
   verify:
-    name: Audit, deny and vet
+    name: ${{ matrix.tool }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tool: cargo-audit
+            version: "0.22.0"
+            check: cargo audit --file Cargo.lock
+          - tool: cargo-deny
+            version: "0.22.2"
+            check: python3 -B scripts/private_deny.py
+          - tool: cargo-vet
+            version: "0.10.2"
+            check: cargo vet --locked
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Install verification tools
-        run: cargo install --locked cargo-audit --version 0.22.0 && cargo install --locked cargo-deny --version 0.18.3 && cargo install --locked cargo-vet --version 0.10.2
-      - name: Audit locked dependencies
-        run: cargo audit --locked
-      - name: Check sources and licenses
-        run: cargo deny check --all
-      - name: Check recorded vet audits
-        run: cargo vet
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update --no-update
+      - name: Install verification tool
+        run: cargo install --locked ${{ matrix.tool }} --version ${{ matrix.version }}
+      - name: Test private license boundary
+        if: matrix.tool == 'cargo-deny'
+        run: python3 -B -m unittest scripts/test_private_deny.py
+      - name: Verify reviewed audit selection
+        if: matrix.tool == 'cargo-vet'
+        run: sha256sum -c supply-chain/approved.sha256
+      - name: Check locked dependencies
+        run: ${{ matrix.check }}
