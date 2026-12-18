@@ -6,6 +6,7 @@ use mira_execution::{
     Deduplication, EnqueueKey,
     surreal::agent::{AgentRun, ProviderCall, RunLimits, SurrealTurnStore, Usage as Charge},
 };
+use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
 // A request fits in one context. The fixture budgets for the original
@@ -16,9 +17,47 @@ pub const LIMITS: RunLimits = RunLimits {
     calls: 3,
 };
 
-// The pinned runtime still owns the preamble. Replay additionally checks
-// the normalized request bytes, including the preamble, against storage.
+// Independently pinned from infinity-agent-core 0.2.0 src/default_prompt.md.
+// A runtime upgrade requires review before changing this fixture profile.
+const BASE_SHA256: [u8; 32] = [
+    0x21, 0x16, 0xf0, 0x00, 0x15, 0xb0, 0x24, 0xc7, 0x08, 0x67, 0x5c, 0x86, 0xf7, 0x31, 0xfa, 0x38,
+    0x7b, 0xa5, 0x84, 0x4d, 0x0b, 0x32, 0x49, 0x44, 0x51, 0x7e, 0x2e, 0x88, 0xb3, 0xac, 0x37, 0xa7,
+];
+
+enum Prompt {
+    Absent,
+    Root,
+}
+
+impl Prompt {
+    fn accepts(&self, run: &AgentRun, preamble: Option<&str>) -> bool {
+        match (self, preamble) {
+            (Self::Absent, None) => true,
+            (Self::Root, Some(text)) if text.len() <= CONTEXT => {
+                let id = run.scope()[2];
+                // The host authenticates the run. Require lowercase UUID syntax
+                // before interpolating the ID into the pinned prompt format.
+                if id.len() != 36
+                    || !id.bytes().enumerate().all(|(i, b)| match i {
+                        8 | 13 | 18 | 23 => b == b'-',
+                        _ => b.is_ascii_digit() || matches!(b, b'a'..=b'f'),
+                    })
+                {
+                    return false;
+                }
+                let suffix =
+                    format!("\n\nYour current thread ID is `{id}`. The root thread ID is `{id}`.");
+                text.strip_suffix(&suffix).is_some_and(|base| {
+                    <[u8; 32]>::from(Sha256::digest(base.as_bytes())) == BASE_SHA256
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
 struct ExpectedInput {
+    prompt: Prompt,
     history: Vec<Message>,
     tools: Vec<ToolDefinition>,
 }
@@ -43,6 +82,7 @@ impl Admission {
         self.allow(
             key,
             ExpectedInput {
+                prompt: Prompt::Absent,
                 history: request().chat_history,
                 tools: vec![],
             },
@@ -54,6 +94,7 @@ impl Admission {
         self.allow(
             key,
             ExpectedInput {
+                prompt: Prompt::Root,
                 history,
                 tools: vec![ToolDefinition {
                     name: tool.name().into(),
@@ -89,7 +130,10 @@ impl Admission {
             .map_err(|_| denied())?
             .take()
             .ok_or_else(denied)?;
-        if request.chat_history != expected.history || request.tools != expected.tools {
+        if !expected.prompt.accepts(run, request.preamble.as_deref())
+            || request.chat_history != expected.history
+            || request.tools != expected.tools
+        {
             return Err(denied());
         }
         Ok((run, key))
@@ -235,10 +279,18 @@ pub fn report(request: &CompletionRequest) -> Usage {
     usage(request, encoded_size(&call).unwrap())
 }
 
+fn alter_thread_id(request: &mut CompletionRequest, marker: &str) {
+    let text = request.preamble.as_mut().unwrap();
+    let i = text.find(marker).unwrap() + marker.len();
+    let replacement = if text.as_bytes()[i] == b'0' { "1" } else { "0" };
+    text.replace_range(i..i + 1, replacement);
+}
+
 // Use a fresh scope so deduplication and exhausted budgets cannot mask a
 // missed admission check. The original request already passed host validation.
-async fn check_denials(store: Arc<SurrealTurnStore>, original: &CompletionRequest) {
-    let scope = AgentRun::new("fixture", "operator", "admission-denials").unwrap();
+async fn check_denials(store: Arc<SurrealTurnStore>, run: &AgentRun, original: &CompletionRequest) {
+    // Keep the real root ID so a stale suffix cannot mask other mutations.
+    let scope = AgentRun::new("admission-denials", "operator", run.scope()[2]).unwrap();
     let admission = Admission::default();
     admission.bind(&scope).unwrap();
     let (model, mut control) = mock_model();
@@ -248,7 +300,39 @@ async fn check_denials(store: Arc<SurrealTurnStore>, original: &CompletionReques
         admission: admission.clone(),
     };
     assert!(store.remaining(&scope).await.unwrap().is_none());
+    admission
+        .allow_thread("control", original.chat_history.clone())
+        .unwrap();
+    assert!(admission.take(original).is_ok());
+
+    // Change both IDs and the host binding together. Only the syntax check
+    // should reject this otherwise matching root prompt.
+    let id = run.scope()[2];
+    let mut malformed = id.to_owned();
+    malformed.replace_range(..1, "Z");
+    let invalid = Admission::default();
+    invalid
+        .bind(&AgentRun::new("fixture", "operator", &malformed).unwrap())
+        .unwrap();
+    let mut matching = original.clone();
+    matching.preamble = Some(original.preamble.as_ref().unwrap().replace(id, &malformed));
+    invalid
+        .allow_thread("invalid", original.chat_history.clone())
+        .unwrap();
+    assert!(invalid.take(&matching).is_err());
+
     for change in [
+        |r: &mut CompletionRequest| r.preamble = None,
+        |r: &mut CompletionRequest| r.preamble.as_mut().unwrap().replace_range(..1, "X"),
+        |r: &mut CompletionRequest| r.preamble.as_mut().unwrap().push_str("\n\nextra"),
+        |r: &mut CompletionRequest| {
+            r.preamble
+                .as_mut()
+                .unwrap()
+                .insert_str(0, &"x".repeat(CONTEXT))
+        },
+        |r: &mut CompletionRequest| alter_thread_id(r, "current thread ID is `"),
+        |r: &mut CompletionRequest| alter_thread_id(r, "root thread ID is `"),
         |r: &mut CompletionRequest| r.chat_history[0] = Message::user("double 22"),
         |r: &mut CompletionRequest| r.chat_history.swap(0, 1),
         |r: &mut CompletionRequest| r.tools[0].name = "other".into(),
@@ -259,6 +343,11 @@ async fn check_denials(store: Arc<SurrealTurnStore>, original: &CompletionReques
     ] {
         let mut changed = original.clone();
         change(&mut changed);
+        // Check the slot directly so downstream context limits cannot mask a miss.
+        admission
+            .allow_thread("direct", original.chat_history.clone())
+            .unwrap();
+        assert!(admission.take(&changed).is_err());
         admission
             .allow_thread("round", original.chat_history.clone())
             .unwrap();
@@ -274,7 +363,7 @@ pub async fn check_recovery(
     run: &AgentRun,
     requests: [CompletionRequest; 2],
 ) {
-    check_denials(store.clone(), &requests[0]).await;
+    check_denials(store.clone(), run, &requests[0]).await;
     let admission = Admission::default();
     admission.bind(run).unwrap();
     let (model, mut control) = mock_model();
@@ -429,4 +518,32 @@ fn admission_rejects_injected_history_before_reservation() {
     changed.chat_history.insert(0, Message::user("unexpected"));
     assert!(admission.take(&changed).is_err());
     assert!(admission.take(&request()).is_err());
+}
+
+#[test]
+fn first_thread_request_rejects_an_untrusted_preamble() {
+    let admission = Admission::default();
+    let id = "a3a97722-2bba-4a1a-b24c-46e07b635b75";
+    admission
+        .bind(&AgentRun::new("fixture", "operator", id).unwrap())
+        .unwrap();
+    let tool = Double::default();
+    let mut input = request();
+    input.tools.push(ToolDefinition {
+        name: tool.name().into(),
+        description: tool.description().into(),
+        parameters: tool.parameters(),
+    });
+    for preamble in [None, Some(String::new()), Some("untrusted".into())] {
+        input.preamble = preamble;
+        admission
+            .allow_thread("first", input.chat_history.clone())
+            .unwrap();
+        assert!(admission.take(&input).is_err());
+    }
+    let mut probe = request();
+    probe.preamble = Some(String::new());
+    admission.allow_probe("probe").unwrap();
+    assert!(admission.take(&probe).is_err());
+    assert!(admission.clone().take(&request()).is_err());
 }

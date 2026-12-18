@@ -99,7 +99,17 @@ The host authenticates and authorizes the tenant, principal and run on every ope
 
 In the [isolated mock adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs), the host issues one shared slot per round. It supplies the expected ordered conversation and the registered tool definitions before sending the next input to Infinity. Derive restored history from a validated checkpoint, verified tool receipt and known prior reply. Never use the incoming provider request as its own authorization.
 
-Both fresh generation and replay consume the slot on the first attempt, including a mismatch. A mismatch rejects the request before accessing the store or provider. This check grants no tool execution permission. The pinned runtime supplies the system preamble on first use. Replay additionally verifies the complete normalized request against the durable binding, including that preamble. See [scope and limitations](../research/infinity-report.md#m5-02-request-admission).
+Both fresh generation and replay consume the slot on the first attempt, including a mismatch. A mismatch rejects the request before accessing the store or provider. This check grants no tool execution permission. Replay additionally verifies the complete normalized request against the durable binding, including the system preamble.
+
+### First-use system prompt validation
+
+The host selects the prompt policy when it issues the slot. Direct accounting probes require an absent preamble. Every durable Infinity root request, including the first request before a stored binding exists, requires the [pinned fixture prompt](../research/infinity-report.md#m5-02-first-use-system-prompt). Validate it before reservation, provider dispatch or response lookup.
+
+- Bound the preamble to 8,192 UTF-8 bytes. The existing overall context limit also applies.
+- Match the exact thread suffix using the host-bound run ID for both current and root thread. Require lowercase UUID syntax. The host remains responsible for authenticating the run.
+- Verify the SHA-256 digest of the remaining bytes against the independently pinned Infinity 0.2.0 default prompt. Reject any extra prompt, whitespace change, missing prompt or unknown format. Never learn the expected digest from a request.
+
+This profile covers the isolated root-thread mock only. A prompt match conveys no authority to invoke tools, delegate work or select a provider.
 
 ### Response recovery
 
