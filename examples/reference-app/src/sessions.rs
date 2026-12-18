@@ -127,7 +127,7 @@ pub(super) struct LoginState {
     pub(super) cookies: SessionCookies,
     next_attempt: Arc<Mutex<Instant>>,
     #[cfg(feature = "totp")]
-    pub(super) enrollment_key: Arc<crate::totp::EnrollmentKey>,
+    pub(super) enrollment_key: Option<Arc<crate::totp::EnrollmentKey>>,
 }
 
 impl LoginState {
@@ -247,25 +247,28 @@ pub(super) async fn owner_for_token(
 pub(super) fn router(
     db: Arc<Surreal<Client>>,
     cookies: SessionCookies,
-    #[cfg(feature = "totp")] enrollment_key: crate::totp::EnrollmentKey,
+    #[cfg(feature = "totp")] enrollment_key: Option<crate::totp::EnrollmentKey>,
 ) -> Router {
     let app = Router::new()
         .route("/login", post(login))
         .route("/logout", post(logout));
     #[cfg(feature = "totp")]
-    let app = app
-        .route("/login/totp", post(crate::totp::verify_login))
-        .route("/login/recovery", post(crate::totp::recover_login))
-        .route("/totp/reset", post(crate::totp::reset))
-        .route("/totp/enroll", post(crate::totp::start))
-        .route("/totp/enroll/confirm", post(crate::totp::confirm));
+    let app = if enrollment_key.is_some() {
+        app.route("/login/totp", post(crate::totp::verify_login))
+            .route("/login/recovery", post(crate::totp::recover_login))
+            .route("/totp/reset", post(crate::totp::reset))
+            .route("/totp/enroll", post(crate::totp::start))
+            .route("/totp/enroll/confirm", post(crate::totp::confirm))
+    } else {
+        app
+    };
     app.layer(DefaultBodyLimit::max(4096))
         .with_state(LoginState {
             db,
             cookies,
             next_attempt: Arc::new(Mutex::new(Instant::now())),
             #[cfg(feature = "totp")]
-            enrollment_key: Arc::new(enrollment_key),
+            enrollment_key: enrollment_key.map(Arc::new),
         })
 }
 
@@ -314,6 +317,10 @@ async fn login(
     {
         return Err(UNAUTHORIZED.into());
     }
+    #[cfg(feature = "totp")]
+    let totp_enabled = state.enrollment_key.is_some();
+    #[cfg(not(feature = "totp"))]
+    let totp_enabled = false;
     let _permit = state.limit_password_attempt(&input.username).await?;
 
     let mut response = database::request(
@@ -342,7 +349,7 @@ async fn login(
             .bind(("factor", factor))
             .bind(("owner", owner))
             .bind(("token_hash", token_hash))
-            .bind(("totp_enabled", cfg!(feature = "totp"))),
+            .bind(("totp_enabled", totp_enabled)),
     )
     .await?
     .check()

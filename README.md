@@ -16,6 +16,10 @@ Mira aims to bring routing, persistence, authentication, administration, and bac
 
 **New to Mira?** [Create a service](START_HERE.md#create-an-app), [write and test your first routes](docs/guides/first-route.md), [work with private items](docs/guides/items.md), or [see what happens when a worker stops](docs/guides/jobs.md).
 
+## Runnable examples
+
+Start with the [task REST API](examples/rest-api/) for a database-free service, follow the [session auth tutorial](examples/auth-service/) or run the [Folio bookstore](examples/bookstore/) to try customer checkout and two-factor administration. [Compare the examples and setup](examples/).
+
 ## Quickstart
 
 From the repository root, run the reference app with Rustup. The workspace pins the Rust toolchain.

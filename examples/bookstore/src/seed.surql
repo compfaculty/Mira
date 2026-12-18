@@ -1,0 +1,13 @@
+BEGIN;
+CREATE ONLY mira_user:reader SET username='reader',password_hash=crypto::argon2::generate($password);
+CREATE ONLY mira_user:bookseller SET username='bookseller',is_admin=true,password_hash=crypto::argon2::generate($staff);
+CREATE ONLY category:fiction SET label='Fiction', active=true;
+CREATE ONLY category:nature SET label='Nature', active=true;
+CREATE ONLY category:essays SET label='Essays', active=true;
+CREATE ONLY book:atlas SET title='Atlas of Tides', author='Nora Bell', category=category:nature, description='Field notes from twelve islands, told through the changing life of their rock pools.', cents=1850, stock=8, active=true;
+CREATE ONLY book:blue SET title='The Blue Hour', author='June Vale', category=category:fiction, description='Two strangers cross a sleeping city to return a borrowed violin.', cents=1495, stock=3, active=true;
+CREATE ONLY book:quiet SET title='A Quiet Geometry', author='Ellis Lane', category=category:essays, description='An essay collection on the shapes of ordinary things, from the kitchen table to the town square.', cents=2100, stock=1, active=true;
+CREATE ONLY book:pine SET title='Under the Pines', author='Oren Finch', category=category:nature, description='A year of walking the same woodland path at dusk.', cents=1290, stock=14, active=true;
+CREATE ONLY book:post SET title='Postcards from May', author='Lina Brook', category=category:fiction, description='A box of postcards brings three generations back to a seaside hotel.', cents=1790, stock=6, active=true;
+CREATE ONLY book:room SET title='Room for Wonder', author='Milo Reed', category=category:essays, description='Small experiments in paying closer attention.', cents=1650, stock=0, active=true;
+COMMIT;

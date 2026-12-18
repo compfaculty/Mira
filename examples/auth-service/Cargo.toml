@@ -1,0 +1,20 @@
+[package]
+name = "mira-example-auth"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mira-example-auth"
+path = "src/main.rs"
+required-features = ["surrealdb"]
+
+[features]
+surrealdb = ["dep:mira-example-support", "dep:mira", "dep:axum", "dep:tokio"]
+
+[dependencies]
+mira-example-support = { path = "../support", features = ["surrealdb"], optional = true }
+mira = { path = "../../crates/mira", optional = true }
+axum = { workspace = true, features = ["json"], optional = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"], optional = true }

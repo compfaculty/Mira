@@ -60,7 +60,7 @@ async fn router(policy: crate::sessions::RequestPolicy) -> io::Result<Router> {
         db,
         policy.cookies,
         #[cfg(feature = "totp")]
-        enrollment_key,
+        Some(enrollment_key),
     ));
     Ok(readiness.merge(policy.protect(app)))
 }

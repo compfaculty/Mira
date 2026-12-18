@@ -1,0 +1,27 @@
+[package]
+name = "mira-example-bookstore"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mira-example-bookstore"
+path = "src/main.rs"
+required-features = ["surrealdb"]
+
+[features]
+surrealdb = ["dep:mira-example-support", "dep:surrealdb", "dep:mira", "dep:axum", "dep:tokio", "dep:form_urlencoded", "dep:serde_json", "dep:rand", "dep:hex", "dep:aws-lc-rs", "dep:tower"]
+
+[dependencies]
+mira-example-support = { path = "../support", features = ["totp"], optional = true }
+surrealdb = { workspace = true, optional = true }
+mira = { path = "../../crates/mira", optional = true }
+axum = { workspace = true, features = ["json"], optional = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"], optional = true }
+form_urlencoded = { version = "=1.2.3", optional = true }
+serde_json = { version = "=1.0.154", optional = true }
+rand = { version = "=0.10.4", optional = true }
+hex = { version = "=0.4.3", optional = true }
+aws-lc-rs = { version = "=1.19.0", default-features = false, optional = true }
+tower = { version = "=0.5.3", default-features = false, features = ["util"], optional = true }

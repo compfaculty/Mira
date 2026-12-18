@@ -35,6 +35,9 @@ M0 research evidence is recorded in the [baseline report](../docs/research/basel
 | M5-01d | M5 | Provider budget and approval checks — verified locally | [Mock provider reservations, usage settlement, denial and approval replay](status.md#m5-01d-provider-budgets-and-approvals). |
 | M5-02 | M5 | Mira adapter and policy — in progress | [Durable policy](status.md#m5-02-durable-policy) and [typed tools and cancellation](status.md#m5-02-typed-tools-and-cancellation) verified locally. [Restored provider accounting](status.md#m5-02-restored-provider-accounting) verified locally. [Settled response recovery](status.md#m5-02-settled-response-recovery) verified with a reconstructed checkpoint. [Pre-settlement reconciliation](status.md#m5-02-provider-reconciliation) verified locally with independent final receipts. Calls without conclusive evidence remain blocked. Keep Infinity isolated pending dependency review. |
 | M5-03 | M5 | Agent admin view and optional profiles | Authorized status/controls; no-AI graph verified |
+| EX-01 | Examples | [Task REST API](../examples/rest-api/) — verified locally | [CRUD, filtering, validation and concurrent updates](status.md#runnable-examples) |
+| EX-02 | Examples | [Session auth service](../examples/auth-service/) — verified locally | [Registration, password sign-in, profile and revocation](status.md#runnable-examples) |
+| EX-03 | Examples | [Folio bookstore](../examples/bookstore/) — verified locally | [Customer checkout, simulated payments and staff administration](status.md#runnable-examples) |
 | M6-01 | M6 | Quality and productivity measurements | Reproducible benchmark report |
 | M6-02 | M6 | Preview release review | Docs, risks, migration and security checks |
 

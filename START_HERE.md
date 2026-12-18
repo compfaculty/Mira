@@ -4,6 +4,7 @@ Build a small HTTP service, test it, then choose whether it needs a database or 
 
 | I want to… | Start here | What I'll see |
 | --- | --- | --- |
+| Explore complete apps | [Runnable examples](examples/) | A task REST API, session auth service and browser bookstore |
 | Try Mira without creating files in a new project | [Run the sample](#run-the-sample) | A health check on port 3000 |
 | Build my own service | [Create an app](#create-an-app), then [add two routes](docs/guides/first-route.md) | A version endpoint, path parameters and tests |
 | Store private records | [Work with items](docs/guides/items.md) | Sign-in, CRUD, logout and denied requests |

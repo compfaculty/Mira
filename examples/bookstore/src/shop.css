@@ -1,0 +1,38 @@
+:root{color:#203f38;background:#faf8f1;font:16px/1.55 system-ui,sans-serif;--line:#d9d9c9;--accent:#ad4829}
+*{box-sizing:border-box}
+body,h1,h2{margin:0}
+header,footer{border-block:1px solid var(--line)}
+nav,main,footer{width:min(1080px,92%);margin:auto}
+nav,.row,.filters{display:flex;align-items:center;flex-wrap:wrap;gap:1rem}
+nav{padding:1rem 0}
+a{color:inherit;text-underline-offset:.25em}
+nav a,.card{text-decoration:none}
+a:hover,.brand span{color:var(--accent)}
+.brand,h1,h2,.cover{font-family:Georgia,serif}
+.brand{font-size:2.2rem;font-weight:bold;letter-spacing:-.06em;margin-right:auto}
+main{padding:3rem 0;min-height:75vh;overflow-wrap:anywhere}
+h1{font-size:clamp(2.2rem,6vw,4rem);font-weight:400;letter-spacing:-.05em;line-height:1.1;margin-bottom:2rem}
+h2{margin:.4rem 0;font-weight:400;line-height:1.2}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:2.6rem 2rem;margin:2rem 0}
+.card{display:block;max-width:420px}
+.card b{float:right}
+small,footer{font:600 .74rem/1.6 system-ui;letter-spacing:.1em;text-transform:uppercase}
+.card small{color:var(--accent)}
+.cover{background:#244d49;color:#fff2ca;display:flex;flex-direction:column;justify-content:space-between;text-align:center;align-items:center;padding:1.8rem 1rem;height:276px;margin-bottom:1rem;outline:1px solid #ffffff66;outline-offset:-11px;box-shadow:inset 9px 0 #0002,0 4px 6px #0001}
+.cover strong{font-size:2.1rem;line-height:1.1;max-width:15rem;font-weight:normal}
+.cover strong:before{content:"✳";display:block;margin-bottom:.6rem}
+.cover small{color:inherit}
+.card:nth-child(2n) .cover{background:#af4d30}
+.card:nth-child(3n) .cover{background:#293e60}
+.card:nth-child(4n) .cover{background:#755127}
+.card:nth-child(5n) .cover{background:#6b384a}
+.card:nth-child(6n) .cover{background:#475531}
+.filters input{flex:1}
+input,select,button{padding:.8rem 1rem;border:1px solid var(--line);border-radius:5px;color:inherit;background:white;font:inherit;max-width:100%}
+button{background:#20463c;color:white;font-weight:600;cursor:pointer}
+button:hover{background:var(--accent)}
+.panel{max-width:30rem}
+.panel input{display:block;width:100%;margin:.4rem 0 1rem}
+.row,footer{padding:1.5rem 0;border-bottom:1px solid var(--line)}
+.row strong{margin-right:auto}
+@media(max-width:560px){nav{font-size:.85rem;gap:.6rem}.brand{width:100%}.filters>*{width:100%}}

@@ -277,6 +277,8 @@ pub(super) async fn start(
     let enrollment_id = hex::encode(id);
     let ciphertext = state
         .enrollment_key
+        .as_deref()
+        .ok_or(UNAVAILABLE)?
         .seal(&secret, &context(&enrollment.owner, &enrollment_id))?;
     let mut response = database::request(
         state
@@ -384,7 +386,7 @@ pub(super) async fn confirm(
     let ciphertexts: Vec<String> = response.take(0).map_err(|_| UNAVAILABLE)?;
     let ciphertext = ciphertexts.into_iter().next().ok_or(NO_ENROLLMENT)?;
     let step = accepted_step(
-        &state.enrollment_key,
+        state.enrollment_key.as_deref().ok_or(UNAVAILABLE)?,
         &ciphertext,
         &enrollment.owner,
         &input.enrollment_id,
@@ -467,7 +469,7 @@ async fn load_step(
     .map_err(|_| UNAVAILABLE)?;
     let ciphertext: Option<String> = response.take(0).map_err(|_| UNAVAILABLE)?;
     accepted_step(
-        &state.enrollment_key,
+        state.enrollment_key.as_deref().ok_or(UNAVAILABLE)?,
         &ciphertext.ok_or(UNAUTHORIZED)?,
         owner,
         enrollment_id,

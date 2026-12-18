@@ -4,6 +4,10 @@ members = [
     "crates/mira-admin",
     "crates/mira-cli",
     "crates/mira-execution",
+    "examples/rest-api",
+    "examples/auth-service",
+    "examples/bookstore",
+    "examples/support",
     "examples/reference-app",
 ]
 resolver = "3"

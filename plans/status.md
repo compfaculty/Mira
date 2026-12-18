@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-12-16.
+Updated 2026-12-18.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
@@ -30,6 +30,16 @@ Updated 2026-12-16.
 - M2-06 adds bounded signal-driven shutdown for the reference and generated apps in all four server modes. [Verification](#m2-graceful-shutdown)
 - M3-02b implements the server-rendered admin boundary under approved ADR 0005. M3-02c wires the boundary into the TOTP reference and generated apps. [Verification](#m3-02c-mounted-admin-and-surrealdb-audit)
 - Initial target: private self-hosting. Mira's own license and external distribution review are deferred. Applicable upstream terms and notices still apply. See [governance](../docs/07-governance.md).
+
+## Runnable examples
+
+On 2026-12-18 the [three example guides](../examples/) passed local checks on Rust 1.100.0. The lockfile adds four unpublished workspace packages and no external packages or version changes. Auth and Folio reuse the reference session sources. Explicit router selection keeps the standalone auth service password-only when Cargo unifies features with the bookstore. The reference and generated TOTP profiles still require their enrollment key.
+
+- EX-01 and EX-02 passed their documented curl sequences against fresh processes. REST router tests exercised pagination, invalid input, CRUD and concurrent partial updates.
+- EX-02 and EX-03 passed [live HTTP checks](../examples/tests/live.py) with combined and separate builds. Local macOS apps used a disposable loopback Docker fixture with the verified patched ARM64 binary from ADR 0004, published on port 8800. The suite covered migration replay, denied runtime privilege creation, duplicate registration, session expiry and logout, two-factor admin access, CSRF, audited writes, stock contention, price tampering, checkout replay, payment history and revocation during a cart upload.
+- Chrome via Playwright exercised sign-in, adding a book, simulated decline and approval, and category creation with a completed staff session. [Screenshots](../examples/bookstore/README.md) use fictional records. Independent review identified shared seed credentials, delayed session checks, stale stock edits, form Origin handling and Cargo feature unification. The follow-up review found no remaining blockers. [Residual risks](../docs/research/risk-register.md#example-applications)
+- Local checks passed with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, `cargo test --workspace --locked --offline` (59 passed, one pre-existing ignored shutdown fixture), and `cargo test --workspace --doc --locked --offline` (no doctests). Clippy and tests also passed for the example and reference database profiles, including TOTP. The shared password profile passed 11 tests and the combined database profile passed 31. The REST no-default profile passed two tests.
+- `python3 -B crates/mira-cli/tests/scaffold.py target/debug/mira` passed after allowing loopback access. The hosted Linux fixture job has not run for these changes. `cargo audit`, `cargo deny check` and `cargo vet` were unavailable locally.
 
 ## M1 HTTP baseline
 

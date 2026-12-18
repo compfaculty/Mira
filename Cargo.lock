@@ -1669,6 +1669,65 @@ name = "mira-cli"
 version = "0.1.0"
 
 [[package]]
+name = "mira-example-auth"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "mira",
+ "mira-example-support",
+ "tokio",
+]
+
+[[package]]
+name = "mira-example-bookstore"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "form_urlencoded",
+ "hex",
+ "mira",
+ "mira-example-support",
+ "rand 0.10.4",
+ "serde_json",
+ "surrealdb",
+ "tokio",
+ "tower",
+]
+
+[[package]]
+name = "mira-example-rest-api"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "form_urlencoded",
+ "mira",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+]
+
+[[package]]
+name = "mira-example-support"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "hex",
+ "mira",
+ "qrcode",
+ "rand 0.10.4",
+ "serde",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "totp-rs",
+ "tower",
+ "zeroize",
+]
+
+[[package]]
 name = "mira-execution"
 version = "0.1.0"
 dependencies = [
