@@ -95,6 +95,17 @@ The host authenticates and authorizes the tenant, principal and run on every ope
 2. A pending call holds the full amount and blocks other calls. Check `remaining` after a restart or timeout. Cancellation, missing metadata and ambiguous delivery leave the hold intact. Never resend on the strength of an unknown result.
 3. Call `settle_call` only after verifying the provider receipt against the request, actual output and pricing profile. The store requires equal input counts and positive output and charges within the reservation. It refunds unused tokens and credits once. Each admission permanently spends one call. Repeated identical usage returns `Existing`. Conflicting settlement fails. If the host cannot establish usage, the run stays blocked.
 
+### Bounded host input admission
+
+The [isolated root driver](../../experiments/infinity-local/tests/local/inputs.rs) owns one Infinity handle exclusively. The runtime semaphore bounds active systems, the input gate bounds host submissions to each handle, and provider admission separately controls generation. None of these grants tool authority.
+
+- Submit one input while idle. Only the trusted recovery driver may prefix it with one known duplicate. Validate both envelopes before arming the provider slot. The host checks the checkpoint and destination receipt separately. Callers cannot rely on a duplicate producing an event.
+- Each envelope must match the root, fit in 8,192 serialized bytes and carry plain text or one text result for the fixture tool call. Reject metadata, synthetic flags, display overrides and subscriptions. Each deduplication key must contain 1–128 printable non-space ASCII bytes. The two keys in a batch must differ.
+- While a round is active, another submission returns `Busy` immediately. After `CompletionFinished`, the gate can accept the next batch. A second finish returns `NoActiveRound`. Two accepted batches exhaust the handle, including redeliveries within those batches. This allows at most four host messages across the two restored rounds.
+- If sending fails partway, the event stream ends, or a polled completion wait is dropped or exceeds four seconds, retire the handle. Shut down the runtime and reconcile durable state before recovery. Already queued work may continue. A completion event acknowledges a model round and can precede tool execution.
+
+The [flow-control probe](../research/infinity-report.md#m5-02-bounded-host-inputs) covers one synthetic root with built-ins disabled. Infinity's internal sender and observer channels remain unbounded.
+
 ### Infinity request admission
 
 In the [isolated mock adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs), the host issues one shared slot per round. It supplies the expected ordered conversation and the registered tool definitions before sending the next input to Infinity. Derive restored history from a validated checkpoint, verified tool receipt and known prior reply. Never use the incoming provider request as its own authorization.

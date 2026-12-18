@@ -4,7 +4,7 @@ Updated 2026-12-18.
 
 **M4 durable execution is implemented.** [Job recovery](#m4-01b-surrealdb-job-store-and-restart) and [workflow recovery](#m4-02-durable-workflows) passed earlier live tests. [M4-03](#m4-03-worker-settlement-and-restart-coverage) bounds settlement waits and adds a hosted restart check awaiting its first run.
 
-**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. [Settled response recovery](#m5-02-settled-response-recovery) rebuilt a missing checkpoint without a provider request. [Provider reconciliation](#m5-02-provider-reconciliation) recovered a response lost before settlement. [Request admission](#m5-02-request-admission) now checks the full conversation and tool definitions in the isolated consumer. [First-use prompt validation](#m5-02-first-use-system-prompt) checks the pinned root-thread mock before dispatch. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
+**M5 is in progress.** [The local probe](#m5-01a-isolated-infinity-runtime) reproduced duplicate input after partial state loss. [M5-01b](#m5-01b-durable-turns) verified the storage boundary. [M5-01c](#m5-01c-durable-infinity-checkpoint) verified recovery with an actual Infinity checkpoint. [M5-01d](#m5-01d-provider-budgets-and-approvals) verified the local policy probe. [M5-02](#m5-02-durable-policy) verified the durable policy store locally. [Typed tools and cancellation](#m5-02-typed-tools-and-cancellation) and [restored provider accounting](#m5-02-restored-provider-accounting) passed isolated recovery checks. [Settled response recovery](#m5-02-settled-response-recovery) rebuilt a missing checkpoint without a provider request. [Provider reconciliation](#m5-02-provider-reconciliation) recovered a response lost before settlement. [Request admission](#m5-02-request-admission) now checks the full conversation and tool definitions in the isolated consumer. [First-use prompt validation](#m5-02-first-use-system-prompt) checks the pinned root-thread mock before dispatch. [Bounded host inputs](#m5-02-bounded-host-inputs) limit submissions through the isolated root handle. M1 supply-chain checks, wider M2 authorization policy and public ACME verification remain open.
 
 - Project name and broad product direction: agreed.
 - Baseline: owner approved clean Axum and the verified patched SurrealDB 4.0.1 Linux ARM64 build for private self-hosting. [ADR 0004](../docs/adr/0004-baseline-selection.md)
@@ -1053,6 +1053,29 @@ cargo clippy -q --locked --offline -j 3 --tests --features durable -- -D warning
 cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
 ```
 
+## M5-02 bounded host inputs
+
+On 2026-12-18 the original Infinity sender at `36a9edc` accepted an extra input while a provider request was pending. The [new host gate](../docs/specs/execution.md#bounded-host-input-admission) rejected 64 submissions during the stall and admitted the next input after completion. Recovery still delivered the verified result and confirmation with one duplicate before each. The hard cap is two batches of at most two messages per handle. [Scope and limitations](../docs/research/infinity-report.md#m5-02-bounded-host-inputs)
+
+Independent review prompted a distinct double-finish error and stricter text-only tool results. Tests also exercised malformed batches, a dropped wait, the four-second duplicate-only timeout, exhausted capacity and shutdown. The network-disabled ARM64 fixture passed 15 default tests, 21 durable tests and the separate live restart test. Both profiles passed Clippy using the verified Rust 1.100.0 component.
+
+The unchanged workspace passed 57 tests with the unrelated shutdown fixture ignored. The doc check selected zero examples. The normal and build graph excluded Infinity and RAP. No dependencies, lockfiles, schemas or public interfaces changed. Cargo audit, deny and vet were unavailable.
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path experiments/infinity-local/Cargo.toml -- --check
+cargo test --workspace --locked --offline -j 2
+cargo test --workspace --doc --locked --offline -j 2
+cargo clippy --workspace --all-targets --locked --offline -j 2 -- -D warnings
+cargo tree --workspace --locked --offline -e normal,build --prefix none
+# In the isolated fixture from experiments/infinity-local
+cargo test -q --locked --offline -j 3 --features durable --test local
+cargo test -q --locked --offline -j 3 --features durable --test local -- --ignored --exact durable::live_infinity_recovery
+cargo test -q --locked --offline -j 3 --test local
+cargo clippy -q --locked --offline -j 3 --tests --features durable -- -D warnings
+cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
+```
+
 ## M5-03 dependency isolation
 
 On 2026-12-18 a regression test injected `rap-client` separately into each reference-app graph. Both cases incorrectly returned success because the earlier five-profile checker omitted those invocations. The [CI job](../.github/workflows/non-ai-dependency-isolation.yml) now runs the tests and checks all seven graphs.
@@ -1107,4 +1130,5 @@ On 2026-12-18 a regression test injected `rap-client` separately into each refer
 | 2026-12-16 | M5-02 provider reconciliation | [Lost stream verification](#m5-02-provider-reconciliation) | Recovered an independently recorded response. Inconclusive evidence keeps the hold. |
 | 2026-12-17 | M5-02 request admission | [History and tool checks](#m5-02-request-admission) | Verified the synthetic root thread. First-use prompt validation remains open. |
 | 2026-12-18 | M5-02 first-use system prompt | [Prompt evidence](#m5-02-first-use-system-prompt) | Pinned the mock prompt. Production policy and queue limits remain open. |
+| 2026-12-18 | M5-02 bounded host inputs | [Queue evidence](#m5-02-bounded-host-inputs) | Verified host overload and recovery. Internal and observer traffic remain open. |
 | 2026-12-18 | M5-03 dependency isolation | [Standalone graph verification](#m5-03-dependency-isolation) | Dedicated CI checks keep Infinity and RAP outside non-AI workspace profiles. |
