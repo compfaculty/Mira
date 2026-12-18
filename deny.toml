@@ -12,7 +12,83 @@ ignore = []
 version = 2
 allow = ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
 confidence-threshold = 0.93
-exceptions = []
+exceptions = [
+    # Ship the agreement with the trust roots. See notices/CDLA-Permissive-2.0.txt.
+    { name = "webpki-roots", version = "=0.26.11", allow = ["CDLA-Permissive-2.0"] },
+    { name = "webpki-roots", version = "=1.0.12", allow = ["CDLA-Permissive-2.0"] },
+    # ADR 0004 covers these exact SDK packages for private self-hosting.
+    # Recheck versions and license bytes before upgrading or distributing.
+    { name = "surrealdb", version = "=4.0.1", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-cnf", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-collections", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-common", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-engine-api", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-iam", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-parse-common", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-rpc", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-types", version = "=4.0.2", allow = ["BUSL-1.1"] },
+    { name = "surrealdb-types-derive", version = "=4.0.2", allow = ["BUSL-1.1"] },
+]
+
+[[licenses.clarify]]
+name = "surrealdb"
+version = "=4.0.1"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-cnf"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-collections"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-common"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-engine-api"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-iam"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-parse-common"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-rpc"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-types"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.clarify]]
+name = "surrealdb-types-derive"
+version = "=4.0.2"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
 
 [bans]
 multiple-versions = "warn"

@@ -21,6 +21,7 @@ RUN --network=none --mount=type=cache,target=/usr/local/cargo/registry --mount=t
 
 FROM rust@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
 WORKDIR /demo
+COPY notices/CDLA-Permissive-2.0.txt /demo/notices/
 COPY --from=build /bin-out/ /demo/
 COPY examples/docker/start.py .
 COPY examples/auth/client.py auth/

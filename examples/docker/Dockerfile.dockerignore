@@ -16,3 +16,6 @@
 **/.env*
 **/*.key
 **/*.pem
+
+!notices/
+!notices/CDLA-Permissive-2.0.txt

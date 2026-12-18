@@ -2,6 +2,8 @@
 
 Use Docker with Compose v2 or newer and Linux ARM64 container support (native or emulated). Run these commands from the repository root. The first build downloads the pinned Rust image and locked crates. Later builds reuse Docker's compilation cache. You don't need Rust or Python installed on the host.
 
+Both image profiles include the [trust-root agreement](../../notices/CDLA-Permissive-2.0.txt) at `/demo/notices/CDLA-Permissive-2.0.txt`. Keep it with the trust data when copying artifacts. The images remain private development examples.
+
 ## Start with the REST API
 
 ```sh
