@@ -216,6 +216,8 @@ cargo test --locked --offline -p mira-reference-app --features totp,acme
 
 The workspace ran 57 tests with one shutdown fixture ignored by Cargo. Running `python3 -B crates/mira/tests/shutdown.py` separately verified graceful drain and forced closure in all four server modes. The doc-test command selected zero tests. The three feature runs passed 11, 16 and 16 tests respectively. All three [job exercises](../docs/guides/jobs.md) passed individually. The item client passed a Python syntax check. Live database and authenticator flows were outside this run. Cargo audit, deny and vet were unavailable.
 
+The shutdown regression suite now runs in its own Ubuntu CI job with a 10-minute job limit. CI fetches the locked Cargo dependencies before the suite builds its ignored fixture offline. The suite covers loopback HTTP, supplied-certificate HTTPS, trusted reverse proxy, and ACME using locally generated certificates and a disposable local state directory; it checks SIGINT draining and SIGTERM deadline enforcement for stalled requests. Child fixtures are killed on teardown. No production certificate, public ACME endpoint, or secret is required. Hosted execution is pending.
+
 ## M2 minimal app scaffold
 
 `mira new` creates a standalone Cargo project with the pinned toolchain, a local Mira crate dependency, and loopback liveness. The CLI rejects invalid names and existing destinations and escapes the dependency path in the generated manifest. The CLI has no external dependencies. The full application scaffold depends on the HTTPS and authentication milestones. [Quickstart](../README.md#scaffold-a-minimal-app)
