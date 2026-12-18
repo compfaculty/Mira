@@ -36,7 +36,7 @@ pub async fn interrupt(server: &Server, store: Arc<SurrealTurnStore>) {
         .unwrap();
     let admission = Admission::default();
     admission.bind(&run_id()).unwrap();
-    admission.allow("round", Message::user("test")).unwrap();
+    admission.allow_probe("round").unwrap();
     let (model, mut control) = mock_model();
     let provider = DurableModel {
         model,
@@ -72,7 +72,7 @@ pub async fn interrupt(server: &Server, store: Arc<SurrealTurnStore>) {
     });
     assert!(result.is_err());
     for key in ["round", "another"] {
-        admission.allow(key, Message::user("test")).unwrap();
+        admission.allow_probe(key).unwrap();
         assert!(provider.stream(request()).await.is_err());
         assert!(control.try_next_request().is_none());
     }
@@ -206,9 +206,7 @@ pub async fn replay(store: Arc<SurrealTurnStore>) {
     );
     let admission = Admission::default();
     admission.bind(&run).unwrap();
-    admission
-        .allow(key.as_str(), Message::user("test"))
-        .unwrap();
+    admission.allow_probe(key.as_str()).unwrap();
     let model = ReplayModel {
         store: store.clone(),
         admission,

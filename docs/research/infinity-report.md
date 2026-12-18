@@ -91,7 +91,7 @@ docker run --rm --pull never --platform linux/arm64 --network none \
 
 Expect 12 passing tests, including nine policy tests. The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
 
-For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 13 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
+For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 17 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
 
 ```sh
 timeout 360 bash -ec '
@@ -110,7 +110,7 @@ The fixture uses a trusted synthetic decision and a destination with a unique sc
 
 ## M5-02 restored provider accounting
 
-The previous recovery helper constructed a fresh unmetered mock. A failing assertion showed that the tool-result and confirmation requests consumed zero durable calls. The [isolated model adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) now covers all three requests for one root thread. The host selects stable round keys and supplies the expected final message. Model clones share one admission slot. A mismatched message consumes the slot without contacting the mock. This check correlates the next message only. The trusted host still controls history validation, tools, model settings and scope.
+The previous recovery helper constructed a fresh unmetered mock. A failing assertion showed that the tool-result and confirmation requests consumed zero durable calls. The [isolated model adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) now covers all three requests for one root thread. The host selects stable round keys and supplies the expected final message. Model clones share one admission slot. A mismatched message consumes the slot without contacting the mock. At this stage the check correlated the next message only. The [request admission probe](#m5-02-request-admission) extends this to earlier messages and tool definitions. The trusted host still controls history validation, tools, model settings and scope.
 
 The synthetic fixture allows three calls with 8,192 serialized bytes per request including reserved output, 24,576 total tokens and 49,152 total credits. The old single-call limits remain immutable on any previously initialized run. Use fresh synthetic runs for this test. The experiment verifies the original tool call, a restored tool result and a subsequent user message against the same budget. It checks exact cumulative charges and a single destination effect.
 
@@ -131,3 +131,13 @@ The [lost-stream fixture](../../experiments/infinity-local/tests/local/policy/re
 After a hard database restart, the baseline retained the full hold despite the receipt. The updated host used a database-scoped viewer to read it. An attempted update returned no writes and an independent owner read confirmed unchanged usage. The adapter verified identity, normalized request bytes, response format, final usage and synthetic charges. Mira retained the completed response and refunded two unused output tokens and four credits. The call count stayed unchanged. After another restart the store skipped the lookup and the replay model returned the saved text and final usage without a generation handle.
 
 This tests independent commit ordering and database permissions under one fixture administrator. It does not establish authenticity for an external service. A real adapter needs a trusted source of final evidence correlated with the original scoped identity. When no such source exists, retain the hold and require reconciliation outside generation.
+
+## M5-02 request admission
+
+The previous one-shot slot checked only the final message. Inserting an earlier message while keeping the expected final input passed admission. This happened before the first reservation, when no saved request binding existed to catch the change.
+
+The [host](../../experiments/infinity-local/tests/local.rs) now derives the restored conversation from the checked snapshot and destination receipt. The synthetic host also knows the exact assistant text it supplied before the confirmation round. The [adapter](../../experiments/infinity-local/tests/local/policy/durable_model.rs) compares all messages in order and the complete definition of the registered double tool. The direct accounting probes expect no tools. Empty or oversized expected histories cannot occupy a slot.
+
+The live test uses a separate run with no budget row. It changes an earlier input without changing its size, reorders messages, changes each of the tool name, description and schema, removes the tool and duplicates it. Each mismatch consumes the shared slot. A clone cannot reuse it with the original request. The provider queue stays empty and the budget row stays absent. A separate replay test deliberately admits a changed history locally to verify that durable byte matching still rejects it.
+
+This is a fixed root-thread experiment. The first preamble still comes from the pinned runtime. Production integration needs an independently approved prompt profile and verified prior responses for variable conversations. Tool approval, provider accounting and restart checks remain separate controls.

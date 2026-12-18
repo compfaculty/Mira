@@ -170,7 +170,7 @@ async fn prepare(
     if store.is_some() {
         admission.bind(&run).unwrap();
         admission
-            .allow("input-1.round-1", Message::user(TEXT))
+            .allow_thread("input-1.round-1", vec![Message::user(TEXT)])
             .unwrap();
     }
     tool.grant.lock().unwrap().thread = Some(id.clone());
@@ -642,7 +642,7 @@ async fn exercise() {
         checkpoint,
         Recovery::Complete,
         (static_model(provider), control),
-        |key, message| admission.allow(key, message).unwrap(),
+        |key, history| admission.allow_thread(key, history).unwrap(),
     )
     .await
     .unwrap();

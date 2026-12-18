@@ -1,6 +1,7 @@
 //! Durable accounting for the isolated Infinity mock, including restored rounds.
 
 use super::*;
+use infinity_provider_protocol::ToolDefinition;
 use mira_execution::{
     Deduplication, EnqueueKey,
     surreal::agent::{AgentRun, ProviderCall, RunLimits, SurrealTurnStore, Usage as Charge},
@@ -15,12 +16,19 @@ pub const LIMITS: RunLimits = RunLimits {
     calls: 3,
 };
 
+// The pinned runtime still owns the preamble. Replay additionally checks
+// the normalized request bytes, including the preamble, against storage.
+struct ExpectedInput {
+    history: Vec<Message>,
+    tools: Vec<ToolDefinition>,
+}
+
 // One host-issued round per model call. Clones share both the immutable
 // scope and the slot. Infinity retries cannot allocate new identities.
 #[derive(Default, Clone)]
 pub struct Admission {
     scope: Arc<OnceLock<AgentRun>>,
-    next: Arc<Mutex<Option<(EnqueueKey, Message)>>>,
+    next: Arc<Mutex<Option<(EnqueueKey, ExpectedInput)>>>,
 }
 
 impl Admission {
@@ -31,7 +39,36 @@ impl Admission {
             .map_err(|_| denied())
     }
 
-    pub fn allow(&self, key: &str, expected: Message) -> Result<(), CompletionError> {
+    fn allow_probe(&self, key: &str) -> Result<(), CompletionError> {
+        self.allow(
+            key,
+            ExpectedInput {
+                history: request().chat_history,
+                tools: vec![],
+            },
+        )
+    }
+
+    pub fn allow_thread(&self, key: &str, history: Vec<Message>) -> Result<(), CompletionError> {
+        let tool = Double::default();
+        self.allow(
+            key,
+            ExpectedInput {
+                history,
+                tools: vec![ToolDefinition {
+                    name: tool.name().into(),
+                    description: tool.description().into(),
+                    parameters: tool.parameters(),
+                }],
+            },
+        )
+    }
+
+    fn allow(&self, key: &str, expected: ExpectedInput) -> Result<(), CompletionError> {
+        if expected.history.is_empty() {
+            return Err(denied());
+        }
+        encoded_size(&(&expected.history, &expected.tools))?;
         self.scope.get().ok_or_else(denied)?;
         let mut slot = self.next.lock().map_err(|_| denied())?;
         if slot.is_some() {
@@ -52,7 +89,7 @@ impl Admission {
             .map_err(|_| denied())?
             .take()
             .ok_or_else(denied)?;
-        if request.chat_history.last() != Some(&expected) {
+        if request.chat_history != expected.history || request.tools != expected.tools {
             return Err(denied());
         }
         Ok((run, key))
@@ -168,7 +205,7 @@ pub async fn cancel_provider(store: Arc<SurrealTurnStore>) -> AgentRun {
     let (model, mut control) = mock_model();
     let admission = Admission::default();
     admission.bind(&run()).unwrap();
-    admission.allow("input-1", Message::user("test")).unwrap();
+    admission.allow_probe("input-1").unwrap();
     let provider = DurableModel {
         model,
         store: store.clone(),
@@ -181,7 +218,7 @@ pub async fn cancel_provider(store: Arc<SurrealTurnStore>) -> AgentRun {
         .expect("cancellation provider request");
     task.abort();
     assert!(matches!(task.await,Err(e) if e.is_cancelled()));
-    admission.allow("input-2", Message::user("test")).unwrap();
+    admission.allow_probe("input-2").unwrap();
     assert!(provider.stream(request()).await.is_err());
     assert!(control.try_next_request().is_none());
     let held = store.remaining(&run()).await.unwrap().unwrap();
@@ -198,11 +235,46 @@ pub fn report(request: &CompletionRequest) -> Usage {
     usage(request, encoded_size(&call).unwrap())
 }
 
+// Use a fresh scope so deduplication and exhausted budgets cannot mask a
+// missed admission check. The original request already passed host validation.
+async fn check_denials(store: Arc<SurrealTurnStore>, original: &CompletionRequest) {
+    let scope = AgentRun::new("fixture", "operator", "admission-denials").unwrap();
+    let admission = Admission::default();
+    admission.bind(&scope).unwrap();
+    let (model, mut control) = mock_model();
+    let provider = DurableModel {
+        model,
+        store: store.clone(),
+        admission: admission.clone(),
+    };
+    assert!(store.remaining(&scope).await.unwrap().is_none());
+    for change in [
+        |r: &mut CompletionRequest| r.chat_history[0] = Message::user("double 22"),
+        |r: &mut CompletionRequest| r.chat_history.swap(0, 1),
+        |r: &mut CompletionRequest| r.tools[0].name = "other".into(),
+        |r: &mut CompletionRequest| r.tools[0].description.push_str("changed"),
+        |r: &mut CompletionRequest| r.tools[0].parameters = json!({}),
+        |r: &mut CompletionRequest| r.tools.clear(),
+        |r: &mut CompletionRequest| r.tools.push(r.tools[0].clone()),
+    ] {
+        let mut changed = original.clone();
+        change(&mut changed);
+        admission
+            .allow_thread("round", original.chat_history.clone())
+            .unwrap();
+        assert!(provider.stream(changed).await.is_err());
+        assert!(provider.clone().stream(original.clone()).await.is_err());
+        assert!(control.try_next_request().is_none());
+        assert!(store.remaining(&scope).await.unwrap().is_none());
+    }
+}
+
 pub async fn check_recovery(
     store: Arc<SurrealTurnStore>,
     run: &AgentRun,
     requests: [CompletionRequest; 2],
 ) {
+    check_denials(store.clone(), &requests[0]).await;
     let admission = Admission::default();
     admission.bind(run).unwrap();
     let (model, mut control) = mock_model();
@@ -221,8 +293,15 @@ pub async fn check_recovery(
     {
         let (input, cap) = bounds(&mut request).unwrap();
         let call = terms(EnqueueKey::new(key).unwrap(), input, cap);
-        let last = request.chat_history.last().unwrap().clone();
-        admission.allow(key, last.clone()).unwrap();
+        // The two recorded requests already passed host admission before dispatch.
+        let allow = || {
+            if key == "input-3" {
+                admission.allow_probe(key)
+            } else {
+                admission.allow_thread(key, request.chat_history.clone())
+            }
+        };
+        allow().unwrap();
         let recovered = replay.stream(request.clone()).await;
         if key == "input-3" {
             assert!(recovered.is_err());
@@ -243,7 +322,10 @@ pub async fn check_recovery(
             assert_eq!(changed.chat_history[0], Message::user("double 21"));
             changed.chat_history[0] = Message::user("double 22");
             assert_eq!(encoded_size(&changed).unwrap(), input);
-            admission.allow(key, last.clone()).unwrap();
+            // Exercise the durable binding independently of the new history guard.
+            admission
+                .allow_thread(key, changed.chat_history.clone())
+                .unwrap();
             assert!(replay.stream(changed).await.is_err());
         }
         let expected = if key == "input-3" {
@@ -258,7 +340,7 @@ pub async fn check_recovery(
                 .await,
             expected
         );
-        admission.allow(key, last).unwrap();
+        allow().unwrap();
         assert!(provider.stream(request).await.is_err());
         assert!(control.try_next_request().is_none());
     }
@@ -268,7 +350,7 @@ pub async fn check_recovery(
 fn admission_is_bound_once_and_cannot_be_reused_or_overwritten() {
     let admission = Admission::default();
     let run = AgentRun::new("tenant", "operator", "run").unwrap();
-    assert!(admission.allow("first", Message::user("test")).is_err());
+    assert!(admission.allow_probe("first").is_err());
     admission.bind(&run).unwrap();
     assert!(
         admission
@@ -276,15 +358,17 @@ fn admission_is_bound_once_and_cannot_be_reused_or_overwritten() {
             .is_err()
     );
     assert!(admission.take(&request()).is_err());
-    admission.allow("first", Message::user("test")).unwrap();
-    assert!(admission.allow("second", Message::user("test")).is_err());
+    admission.allow_probe("first").unwrap();
+    assert!(admission.allow_probe("second").is_err());
     let clone = admission.clone();
     let (scope, key) = clone.take(&request()).unwrap();
     assert!(scope == &run);
     assert_eq!(key.as_str(), "first");
     assert!(admission.take(&request()).is_err());
-    admission.allow("second", Message::user("changed")).unwrap();
-    assert!(clone.take(&request()).is_err());
+    admission.allow_probe("second").unwrap();
+    let mut changed = request();
+    changed.chat_history[0] = Message::user("changed");
+    assert!(clone.take(&changed).is_err());
     assert!(admission.take(&request()).is_err());
 }
 
@@ -327,3 +411,22 @@ fn recovery_validates_complete_response_before_releasing_chunks() {
 }
 
 pub(crate) mod reconciliation;
+
+#[test]
+fn admission_rejects_injected_history_before_reservation() {
+    let admission = Admission::default();
+    admission
+        .bind(&AgentRun::new("tenant", "operator", "run").unwrap())
+        .unwrap();
+    assert!(admission.allow_thread("empty", vec![]).is_err());
+    assert!(
+        admission
+            .allow_thread("oversized", vec![Message::user("x".repeat(CONTEXT))])
+            .is_err()
+    );
+    admission.allow_probe("round").unwrap();
+    let mut changed = request();
+    changed.chat_history.insert(0, Message::user("unexpected"));
+    assert!(admission.take(&changed).is_err());
+    assert!(admission.take(&request()).is_err());
+}
