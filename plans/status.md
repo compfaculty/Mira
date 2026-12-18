@@ -1037,6 +1037,17 @@ cargo clippy -q --locked --offline -j 3 --tests --features durable -- -D warning
 cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
 ```
 
+## M5-03 dependency isolation
+
+Added [the standalone dependency graph verifier](../scripts/check_non_ai_dependencies.py) and a dedicated [CI workflow](../.github/workflows/non-ai-dependency-isolation.yml). It checks normal and build dependencies across workspace default, minimal, `mira-execution/surrealdb`, `mira/admin` and `mira/acme` feature profiles. Package-node parsing catches direct and transitive Infinity and RAP crates, while synthetic positive and negative parser cases guard the detector. The isolated `experiments/infinity-local` manifest and dependency versions are unchanged.
+
+`python3 -B scripts/check_non_ai_dependencies.py` passed its parser checks and all ten Cargo graph invocations. Each graph was non-empty and excluded the prohibited packages. `git diff --check` passed.
+
+```sh
+python3 -B scripts/check_non_ai_dependencies.py
+git diff --check
+```
+
 ## Work log
 
 | Date | Task | Evidence | Result / next step |
@@ -1085,3 +1096,4 @@ cargo clippy -q --locked --offline -j 3 --tests -- -D warnings
 | 2026-12-16 | M5-02 provider reconciliation | [Lost stream verification](#m5-02-provider-reconciliation) | Recovered an independently recorded response. Inconclusive evidence keeps the hold. |
 | 2026-12-17 | M5-02 request admission | [History and tool checks](#m5-02-request-admission) | Verified the synthetic root thread. First-use prompt validation remains open. |
 | 2026-12-18 | M5-02 first-use system prompt | [Prompt evidence](#m5-02-first-use-system-prompt) | Pinned the mock prompt. Production policy and queue limits remain open. |
+| 2026-12-18 | M5-03 dependency isolation | [Standalone graph verification](#m5-03-dependency-isolation) | Dedicated CI checks keep Infinity and RAP outside non-AI workspace profiles. |
