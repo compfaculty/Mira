@@ -12,7 +12,7 @@ Use the [roadmap](roadmap.md) for milestone gates and [current status](status.md
 | M2-04 | [HTTPS](../docs/specs/web-foundations.md#https) | Verify public DNS, ingress and Let's Encrypt staging before production enablement. Confirm hosted fixture access and shutdown checks. |
 | M4-03 | [Worker settlement](status.md#m4-03-worker-settlement-and-restart-coverage) | Repeat live verification and require both private-fixture restart tests to run and pass in CI. |
 | M5-02 | [Runtime adapter and policy](../docs/research/infinity-report.md#evidence-and-next-gate) | Bound internal and observer queues, approve production prompt policy and verify recovery, permissions and accounting. Keep Infinity isolated until dependency review and owner approval. |
-| M5-03 | [Optional profiles and agent admin](status.md#m5-03-dependency-isolation) | Verify non-AI isolation in CI and enforce authorized status access and controls. |
+| M5-03 | [Optional profiles and agent admin](status.md#m5-03-dependency-isolation) | Confirm the hosted isolation job installs pinned uv and passes all seven non-AI graphs. Enforce authorized status access and controls. |
 | M6-01 | Quality and productivity | Deliver a reproducible benchmark report. |
 | M6-02 | Preview review | Verify documentation, risks, migrations, security and [deployment gates](../docs/adr/0004-baseline-selection.md#adoption-gates). Obtain owner approval. |
 

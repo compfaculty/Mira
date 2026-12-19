@@ -142,7 +142,9 @@ The isolated Linux ARM64 fixture passed 15 default tests, 21 durable tests, a se
 
 ### M5-03 dependency isolation
 
-Six checker tests passed normally and under Python optimization. All [seven non-AI graphs](../docs/04-security.md#non-ai-dependency-isolation) passed locally after adding both missing reference profiles. Dev edges and the isolated workspace are excluded. Hosted verification and authorized agent controls remain open.
+On 2026-12-19 all 15 checker tests and [seven non-AI graphs](../docs/04-security.md#non-ai-dependency-isolation) passed locally within the host profile scope. The full Python suite passed 63 tests.
+
+At `8d6cfdc`, four jobs gated pinned uv setup on an undefined matrix value. A local YAML check flagged all four before the fix and passed after it. [CI](../.github/workflows/ci.yml) and [dependency isolation](../.github/workflows/non-ai-dependency-isolation.yml) now install uv unconditionally in those jobs. Only the supply-chain matrix uses the cargo-deny condition. Hosted verification and authorized agent controls remain open.
 
 ## Runnable examples
 

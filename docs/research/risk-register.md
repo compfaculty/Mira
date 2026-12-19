@@ -23,6 +23,8 @@ Sources and commands are in the [baseline report](baseline-report.md), [dependen
 
 **High, open.** The [2026-12-18 checks](../../plans/status.md#m1-supply-chain-checks) cleared the three JSON advisory matches after patching. The approved [private policy](supply-chain-review.md) passes locally. Strict release checks still flag ten unpublished members under ADR 0004. The pinned audit selection leaves 355 versions without deployment evidence. Refreshing imports without review could extend trust. Verify checksums and use locked mode. The dependency reviewer must triage warnings and record audit coverage. Keep all checks enabled.
 
+**Medium, hosted verification pending.** Four jobs could use a runner-provided uv or fail before testing because they skipped setup. The [workflow correction](../../plans/status.md#m5-03-dependency-isolation) restores pinned setup. Confirm the installation and subsequent checks on hosted runners.
+
 ## M2 web foundations
 
 | ID | Severity | Exposure and evidence | Mitigation and responsible role | State |
