@@ -90,6 +90,13 @@ version = "=4.0.2"
 expression = "BUSL-1.1"
 license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
 
+# The published manifest uses license-file without an SPDX expression.
+[[licenses.clarify]]
+name = "tokio-tungstenite-wasm"
+version = "=0.9.0"
+expression = "MIT"
+license-files = [{ path = "LICENSE", hash = 0x5c83871f }]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

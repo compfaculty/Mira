@@ -12,9 +12,9 @@ The Rust 1.100.0 workspace passed formatting, Clippy and locked workspace tests 
 
 ### M1 supply-chain checks
 
-On 2026-12-18 the [independent CI jobs](../.github/workflows/supply-chain.yml) had the following local results. Hosted confirmation is pending.
+On 2026-12-19 the [local supply-chain checks](../docs/research/supply-chain-review.md#local-verification-on-2026-12-19) used the [CI pins](../.github/workflows/supply-chain.yml). Hosted confirmation is pending.
 
-- RustSec `d1dd20e` passed with 30 warnings to review before release. The private deny policy passed. Release deny exited 4 for the ten unpublished Mira packages.
+- RustSec `5b2b7853b` reported 30 workspace warnings and 31 experiment warnings. The private deny policy passed. Release deny exited 4 for the ten unpublished Mira packages.
 - Approved checksums passed and a modified import lock failed. Independent review matched 52 imported records. No blanket trust or exemptions were added.
 - `cargo vet --locked` exited 255 with 355 missing deployment reviews. The [review plan](../docs/research/supply-chain-review.md#staged-review) covers 89 priority versions and 266 other versions. This gate still fails.
 

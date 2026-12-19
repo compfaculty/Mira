@@ -7,7 +7,7 @@ Use the [roadmap](roadmap.md) for milestone gates and [current status](status.md
 | ID | Work | Acceptance criteria |
 |---|---|---|
 | M0-06 | [Dependency inventory](../docs/research/dependency-inventory.md) | Review the deployment graph and security exposure. Revisit licensing before external distribution. |
-| M1-02 | [Supply-chain checks](status.md#m1-supply-chain-checks) | Complete [staged deployment reviews](../docs/research/supply-chain-review.md#staged-review), resolve outstanding warnings and confirm hosted checks. |
+| M1-02 | [Supply-chain checks](status.md#m1-supply-chain-checks) | Complete [staged deployment reviews](../docs/research/supply-chain-review.md#staged-review), resolve [remaining warnings](../docs/research/supply-chain-review.md#advisory-triage) and confirm hosted checks. |
 | M2-02 | [Authorization policy](status.md#m2-reference-sessions-and-authorization) | Verify wider object and action permissions, including denied writes with unchanged state. |
 | M2-04 | [HTTPS](../docs/specs/web-foundations.md#https) | Verify public DNS, ingress and Let's Encrypt staging before production enablement. Confirm hosted fixture access and shutdown checks. |
 | M4-03 | [Worker settlement](status.md#m4-03-worker-settlement-and-restart-coverage) | Repeat live verification and require both private-fixture restart tests to run and pass in CI. |

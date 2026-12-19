@@ -1,6 +1,30 @@
 # Private workspace dependency review
 
-2026-12-18 · [M1-02](../../plans/status.md#m1-supply-chain-checks) · [Security policy](../04-security.md#reproducible-supply-chain-checks)
+2026-12-19 · [M1-02](../../plans/status.md#m1-supply-chain-checks) · [Security policy](../04-security.md#reproducible-supply-chain-checks)
+
+## Local verification on 2026-12-19
+
+The [pinned tools and workspace commands](../04-security.md#reproducible-supply-chain-checks) ran on ARM64 macOS with Rust 1.100.0. RustSec revision `5b2b7853b` contained 1,662 advisories. Both audits exited 0. SHA-256 checks against each lockfile matched all 378 workspace registry archives and all 367 experiment archives. Matching bytes establish which sources were inspected. They do not certify deployment safety.
+
+| Check | Workspace | Isolated Infinity experiment |
+|---|---|---|
+| Cargo audit | 30 warnings | 31 warnings |
+| Strict cargo-deny | Exit 4 for ten unpublished members, 27 duplicate warnings | Exit 4 for the probe and `mira-execution`, 16 duplicate warnings |
+| Private cargo-deny | Passed all four checks and 11 guard tests | Outside the approved private exclusion |
+| Cargo vet | Approved checksums passed. Exit 255 for 355 missing deployment reviews | Separate workspace outside the reviewed store |
+
+Run the additional checks from the repository root after fetching the locked experiment inputs. The strict check initially exited 6 because the local `mira-execution` dependency also lacked a version. Pinning `=0.1.0` cleared the wildcard finding without changing the resolved graph.
+
+```sh
+cargo audit --file experiments/infinity-local/Cargo.lock
+cargo deny --locked --offline --manifest-path experiments/infinity-local/Cargo.toml --config "$PWD/deny.toml" check all
+```
+
+### Advisory triage
+
+Both lockfiles contain nine unsoundness warnings for each of `heapless` 0.6.1, 0.7.17 and 0.8.0. The Linux ARM64 feature graphs selected only 0.8.0 among those three. Its immediate consumer, `rstar` 0.12.2, requires 0.8 and uses the binary heap in `src/algorithm/nearest_neighbor.rs`. We matched both crates' Rust sources and manifests to the locked archives. The [previous API review](surrealdb-patched-build.md) and this inspection found no direct use of the reported operations in that consumer. Recheck indirect use and other targets before release. A move to 0.9 requires an upstream dependency change.
+
+The other warnings concern maintenance of `atomic-polyfill`, `chrono`, `humantime` and, in the experiment, `chrono-tz`. The Linux ARM64 graphs omit `atomic-polyfill`. The SDK graph includes `chrono` and `humantime`. Reassess replacements with the SDK and Infinity maintainers. No advisory was ignored.
 
 ## License decisions
 
@@ -15,6 +39,8 @@ The SDK license detector scored 0.87 against the 0.93 threshold. We compared the
 Both trust-root archives matched the lockfile. Their license files share SHA-256 `e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8`. Mira depends directly on 1.0.12. SurrealDB pulls 0.26.11 through `tokio-tungstenite` 0.29.0. That compatibility crate re-exports the v1 roots. A network-disabled Docker scratch build using the demo ignore rules and notice COPY instruction produced a byte-identical file at `/demo/notices/CDLA-Permissive-2.0.txt`.
 
 In a network-disabled Linux ARM64 container with cargo-deny 0.22.2 and RustSec `d1dd20e`, `python3 -B scripts/private_deny.py --offline` passed all four checks. `cargo deny --locked --offline check all` exited 4 with only the ten unpublished Mira packages. In disposable copies, changing the SDK clarification hash or the permitted SDK version restored the 4.0.1 failure. Moving the CDLA exception to 1.0.11 caused the private check to reject 1.0.12.
+
+The `tokio-tungstenite-wasm` 0.9.0 manifest supplies a license file without an SPDX field. The locked archive and local extraction contain the same MIT text, SHA-256 `302cab6fde36468c2f57845375d54dac088c374686b4447d78ff8bcf1379ec83`. The [clarification](../../deny.toml) matches only that version and scanner hash `0x5c83871f`. Changing the hash in a temporary policy reproduced the missing-field warning. MIT was already allowed.
 
 The 27 duplicate-version warnings remain visible. Several parents require incompatible versions, including the WebSocket dependency above. The two `geo` versions come from `revision` and `surrealdb-protocol`. Consolidating on 0.32 would downgrade the latter's resolved dependency from 0.34. Review compatibility and advisories with the next SDK update.
 
