@@ -90,7 +90,7 @@ impl Admission {
     }
 
     pub fn allow_thread(&self, key: &str, history: Vec<Message>) -> Result<(), CompletionError> {
-        let tool = Double::default();
+        let tool: &dyn Tool<ChannelSender> = &Double::default();
         self.allow(
             key,
             ExpectedInput {
@@ -527,7 +527,7 @@ fn first_thread_request_rejects_an_untrusted_preamble() {
     admission
         .bind(&AgentRun::new("fixture", "operator", id).unwrap())
         .unwrap();
-    let tool = Double::default();
+    let tool: &dyn Tool<ChannelSender> = &Double::default();
     let mut input = request();
     input.tools.push(ToolDefinition {
         name: tool.name().into(),

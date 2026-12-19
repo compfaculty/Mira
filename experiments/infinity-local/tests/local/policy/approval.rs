@@ -48,13 +48,13 @@ struct ApprovedDouble {
 #[async_trait]
 impl Tool<ChannelSender> for ApprovedDouble {
     fn name(&self) -> &str {
-        self.inner.name()
+        Tool::<ChannelSender>::name(&self.inner)
     }
     fn description(&self) -> &str {
-        self.inner.description()
+        Tool::<ChannelSender>::description(&self.inner)
     }
     fn parameters(&self) -> Value {
-        self.inner.parameters()
+        Tool::<ChannelSender>::parameters(&self.inner)
     }
 
     async fn execute(

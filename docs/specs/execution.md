@@ -97,14 +97,21 @@ The host authenticates and authorizes the tenant, principal and run on every ope
 
 ### Bounded host input admission
 
-The [isolated root driver](../../experiments/infinity-local/tests/local/inputs.rs) owns one Infinity handle exclusively. The runtime semaphore bounds active systems, the input gate bounds host submissions to each handle, and provider admission separately controls generation. None of these grants tool authority.
+The [isolated root driver](../../experiments/infinity-local/tests/local/inputs.rs) owns one Infinity step-mode system exclusively. The runtime semaphore bounds active systems, the input gate bounds host submissions to each handle, and provider admission separately controls generation. None of these grants tool authority.
 
 - Submit one input while idle. Only the trusted recovery driver may prefix it with one known duplicate. Validate both envelopes before arming the provider slot. The host checks the checkpoint and destination receipt separately. Callers cannot rely on a duplicate producing an event.
 - Each envelope must match the root, fit in 8,192 serialized bytes and carry plain text or one text result for the fixture tool call. Reject metadata, synthetic flags, display overrides and subscriptions. Each deduplication key must contain 1–128 printable non-space ASCII bytes. The two keys in a batch must differ.
-- While a round is active, another submission returns `Busy` immediately. After `CompletionFinished`, the gate can accept the next batch. A second finish returns `NoActiveRound`. Two accepted batches exhaust the handle, including redeliveries within those batches. This allows at most four host messages across the two restored rounds.
-- If sending fails partway, the event stream ends, or a polled completion wait is dropped or exceeds four seconds, retire the handle. Shut down the runtime and reconcile durable state before recovery. Already queued work may continue. A completion event acknowledges a model round and can precede tool execution.
+- While a round is active, another submission returns `Busy` immediately. A second finish after success returns `NoActiveRound`. Two accepted batches exhaust the handle, including redeliveries within those batches. This allows at most four host messages across the two restored rounds.
 
-The [flow-control probe](../research/infinity-report.md#m5-02-bounded-host-inputs) covers one synthetic root with built-ins disabled. Infinity's internal sender and observer channels remain unbounded.
+### Bounded internal and observer queues
+
+The [recovery probe](../research/infinity-report.md#m5-02-bounded-step-execution) drives one root with one local task per admitted step. It disables built-ins and deferral. Automatic input callbacks have zero capacity. A fallback tool error, child message or other attempted loopback fails immediately and invalidates the step. The separate host tool queue accepts one validated request. Only the host may supply the verified result.
+
+The synchronous observer discards display payloads and retains one completion marker per step. A foreign thread, duplicate completion or diagnostic event invalidates the step. Infinity 0.2.0 can signal completion after a provider error and before tool dispatch. Require both the marker and a successful, matching root outcome after dispatch. A skipped duplicate cannot reopen admission.
+
+The host grants one provider attempt per root step. Bind it to the root and resolved model ID. Share that attempt across all model resolutions, including immediate retries after context overflow. Reject mismatches before dispatch and consume the attempt even on mismatch. Retire the grant when the step ends. A retained provider cannot spend a later grant.
+
+Each step has a four-second cooperative timeout, including provider waits. Dropping a polled finish aborts the task and retires the handle. Explicit shutdown aborts and joins an active task. Reconcile durable state before recovery. Cancellation cannot undo committed work. The probe does not support live subscriptions, child delegation or automatic retry.
 
 ### Infinity request admission
 

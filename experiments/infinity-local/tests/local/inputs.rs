@@ -1,6 +1,24 @@
-//! Exclusive host ingress for one synthetic root. Infinity's send only
-//! acknowledges enqueue, and duplicate inputs can produce no event at all.
+//! One host-controlled root. Step mode avoids the resident driver's
+//! unbounded loopback, subscription, lifecycle and per-thread channels.
 use super::*;
+use infinity_agent_core::{
+    system::{
+        AgentSystem, ModelSource, NoDeferral, NoRapHttp, ResolvedModel, StepOutcome, ThreadObserver,
+    },
+    traits::InputSender,
+};
+use infinity_provider_protocol::{
+    CompletionError, CompletionRequest, ErrorClass, ModelProvider, ModelStream,
+};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{
+        Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::{sync::mpsc, task::JoinSet};
 
 type Input<'a> = (InputMessage, &'a str);
 
@@ -13,38 +31,177 @@ pub(super) enum Rejection {
     Closed,
 }
 
+// Only the host may submit a verified result. A failed asynchronous tool
+// can trigger a fallback even when Infinity swallows the send error.
+#[derive(Clone, Default)]
+struct NoLoopback(Arc<AtomicBool>);
+
+#[async_trait]
+impl InputSender for NoLoopback {
+    type Error = std::io::Error;
+
+    async fn send_to_input_queue(&self, _: InputMessage, _: &str) -> Result<(), Self::Error> {
+        self.0.store(true, Ordering::Release);
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
+}
+
+// Only the host step owns the strong reference. Resolutions share the
+// same attempt, and a retained provider cannot borrow the next step's slot.
+#[derive(Clone, Default)]
+struct CallSlot(Rc<RefCell<Weak<AtomicBool>>>);
+
+impl CallSlot {
+    fn open(&self) -> Arc<AtomicBool> {
+        let used = Arc::new(AtomicBool::new(false));
+        self.0.replace(Arc::downgrade(&used));
+        used
+    }
+}
+
+struct StepModel {
+    model: StaticModel,
+    root: ThreadId,
+    slot: CallSlot,
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+#[async_trait(?Send)]
+impl ModelSource for StepModel {
+    async fn resolve(&self, id: &ThreadId<str>) -> Result<ResolvedModel, BoxError> {
+        let used = self.slot.0.borrow().clone();
+        let active = used.upgrade().ok_or("no active step")?;
+        if id != &*self.root {
+            active.store(true, Ordering::Relaxed);
+            return Err("unexpected step root".into());
+        }
+        let mut model = self.model.resolve(id).await?;
+        model.provider = Arc::new(OneCall {
+            provider: model.provider,
+            model_id: model.model_id.clone(),
+            used,
+        });
+        Ok(model)
+    }
+}
+
+struct OneCall {
+    provider: Arc<dyn ModelProvider>,
+    model_id: String,
+    used: Weak<AtomicBool>,
+}
+
+#[async_trait]
+impl ModelProvider for OneCall {
+    async fn list_models(&self) -> Result<Vec<ModelEntry>, BoxError> {
+        self.provider.list_models().await
+    }
+
+    async fn invoke_model(
+        &self,
+        id: &str,
+        request: CompletionRequest,
+    ) -> Result<ModelStream, CompletionError> {
+        // Consume before checking the model ID. Even a mismatch spends
+        // admission. The upstream single-model provider ignores this ID.
+        if !self
+            .used
+            .upgrade()
+            .is_some_and(|used| !used.swap(true, Ordering::Relaxed))
+            || id != self.model_id
+        {
+            return Err(CompletionError::provider(
+                ErrorClass::Fatal,
+                "step invocation denied",
+            ));
+        }
+        self.provider.invoke_model(id, request).await
+    }
+}
+
+struct Completion {
+    root: ThreadId,
+    signal: mpsc::Sender<()>,
+    invalid: std::cell::Cell<bool>,
+}
+
+impl ThreadObserver for Completion {
+    type SubscribeRequest = ();
+
+    fn on_event(&self, id: &ThreadId<str>, event: &AgentEvent) {
+        // Infinity reports provider errors and retry attempts as Info, even
+        // when it subsequently emits CompletionFinished. Never parse that text.
+        if id != &*self.root
+            || matches!(event, AgentEvent::Info { .. })
+            || (matches!(event, AgentEvent::CompletionFinished { .. })
+                && self.signal.try_send(()).is_err())
+        {
+            self.invalid.set(true);
+        }
+    }
+}
+
+type System = AgentSystem<InMemoryConversationStore, InMemoryStateStore, NoLoopback, NoRapHttp>;
+
 enum State {
-    Ready,
-    Active,
+    Ready(System),
+    Active {
+        task: JoinSet<Option<System>>,
+        completion: mpsc::Receiver<()>,
+    },
     Closed,
 }
 
 pub(super) struct RootInputs {
-    thread: ThreadHandle,
+    id: ThreadId,
     state: State,
-    // Completion events have no input ID. Keep a hard lifetime limit even
-    // if an unexpected internal completion appears on the event stream.
+    slot: CallSlot,
     remaining: u8,
 }
 
 impl RootInputs {
-    pub(super) fn new(thread: ThreadHandle) -> Self {
+    pub(super) fn new(
+        id: ThreadId,
+        history: InMemoryConversationStore,
+        state: InMemoryStateStore,
+        model: StaticModel,
+        tool: Option<Double>,
+    ) -> Self {
+        let slot = CallSlot::default();
+        let source = StepModel {
+            model,
+            root: id.clone(),
+            slot: slot.clone(),
+        };
+        let mut builder = AgentSystemBuilder::new(history, state, source, NoLoopback::default())
+            .without_builtin_tools();
+        if let Some(tool) = tool {
+            builder = builder.tool(Box::new(tool));
+        }
         Self {
-            thread,
-            state: State::Ready,
+            id,
+            state: State::Ready(builder.build()),
+            slot,
             remaining: 2,
         }
     }
 
-    pub(super) fn events_closed(&self) -> bool {
-        self.thread.events.is_closed()
+    pub(super) fn is_closed(&self) -> bool {
+        matches!(self.state, State::Closed)
+    }
+
+    pub(super) async fn shutdown(&mut self) {
+        if let State::Active { mut task, .. } = std::mem::replace(&mut self.state, State::Closed) {
+            task.shutdown().await;
+        }
     }
 
     fn validate(&self, (message, key): &Input<'_>) -> Result<(), Rejection> {
         if key.is_empty()
             || key.len() > 128
             || !key.bytes().all(|b| b.is_ascii_graphic())
-            || &*message.group_id != self.thread.thread_id()
+            || message.group_id != self.id
             || message.metadata.is_some()
             || message.synthetic.is_some()
             || message.display_as.is_some()
@@ -73,10 +230,10 @@ impl RootInputs {
         redelivery: Option<Input<'_>>,
         admit: impl FnOnce(),
     ) -> Result<(), Rejection> {
-        if self.events_closed() || matches!(self.state, State::Closed) {
+        if matches!(self.state, State::Closed) {
             return Err(Rejection::Closed);
         }
-        if matches!(self.state, State::Active) {
+        if matches!(self.state, State::Active { .. }) {
             return Err(Rejection::Busy);
         }
         if self.remaining == 0 {
@@ -90,194 +247,69 @@ impl RootInputs {
             }
         }
 
-        // A partial or cancelled send cannot safely be retried on this handle.
-        self.state = State::Closed;
+        let State::Ready(mut system) = std::mem::replace(&mut self.state, State::Closed) else {
+            return Err(Rejection::Closed);
+        };
         self.remaining -= 1;
+        let batch = redelivery
+            .into_iter()
+            .chain([fresh])
+            .map(|(message, key)| (message, key.to_owned()))
+            .collect();
+        let (signal, completion) = mpsc::channel(1);
+        let observer = Completion {
+            root: self.id.clone(),
+            signal,
+            invalid: false.into(),
+        };
+        let mut task = JoinSet::new();
         admit();
-        for (message, key) in redelivery.into_iter().chain([fresh]) {
-            self.thread
-                .send(message, key)
-                .await
-                .map_err(|_| Rejection::Closed)?;
-        }
-        self.state = State::Active;
+        let used = self.slot.open();
+        task.spawn_local(async move {
+            let outcomes = {
+                let mut defer = NoDeferral;
+                let mut step = std::pin::pin!(system.step(batch, &observer, &mut defer));
+                // The observer runs inline. Stop at the first yield after a
+                // diagnostic, before Infinity can wake for a delayed retry.
+                let guarded = std::future::poll_fn(|cx| {
+                    let result = step.as_mut().poll(cx);
+                    if observer.invalid.get() {
+                        std::task::Poll::Ready(None)
+                    } else {
+                        result.map(Result::ok)
+                    }
+                });
+                timeout(Duration::from_secs(4), guarded).await.ok()??
+            };
+            if !used.load(Ordering::Relaxed) || system.sender().0.load(Ordering::Acquire)
+                || !matches!(outcomes.as_slice(), [(id, StepOutcome::Completed { .. })] if id == &observer.root)
+            {
+                return None;
+            }
+            Some(system)
+        });
+        self.state = State::Active { task, completion };
         Ok(())
     }
 
     pub(super) async fn finish(&mut self) -> Result<(), Rejection> {
-        match self.state {
+        // Moving out the JoinSet aborts its single task if this wait is dropped.
+        let (mut task, mut completion) = match std::mem::replace(&mut self.state, State::Closed) {
             State::Closed => return Err(Rejection::Closed),
-            State::Ready => return Err(Rejection::NoActiveRound),
-            State::Active => {}
-        }
-        // Dropping the wait also leaves the handle closed to new input.
-        self.state = State::Closed;
-        let completed = timeout(Duration::from_secs(4), async {
-            while let Some(event) = self.thread.recv().await {
-                if matches!(event, AgentEvent::CompletionFinished { .. }) {
-                    return true;
-                }
+            ready @ State::Ready(_) => {
+                self.state = ready;
+                return Err(Rejection::NoActiveRound);
             }
-            false
-        })
-        .await;
-        if !matches!(completed, Ok(true)) {
+            State::Active { task, completion } => (task, completion),
+        };
+        let Some(Ok(Some(system))) = task.join_next().await else {
             return Err(Rejection::Closed);
-        }
-        self.state = State::Ready;
+        };
+        completion.try_recv().map_err(|_| Rejection::Closed)?;
+        self.state = State::Ready(system);
         Ok(())
     }
 }
 
-#[test]
-fn pending_round_rejects_more_input() {
-    run(async {
-        let (model, mut control) = model();
-        let system = AgentSystemBuilder::new_local(
-            InMemoryConversationStore::new(),
-            InMemoryStateStore::new(),
-            model,
-        )
-        .without_builtin_tools()
-        .start();
-        let thread = system.thread_builder().launch().await;
-        let id = thread.thread_id().to_owned();
-        let input = |text| (InputMessage::user_text(id.clone(), text), text);
-        let mut inputs = RootInputs::new(thread);
-        inputs.submit(input("first"), None, || {}).await.unwrap();
-        control.next_request().await;
-        for _ in 0..64 {
-            assert_eq!(
-                inputs
-                    .submit(input("extra"), None, || panic!("unexpected admission"))
-                    .await,
-                Err(Rejection::Busy)
-            );
-        }
-        control.send_text("done");
-        control.finish();
-        inputs.finish().await.unwrap();
-        assert_eq!(inputs.finish().await, Err(Rejection::NoActiveRound));
-        inputs.submit(input("second"), None, || {}).await.unwrap();
-        let next = control.next_request().await;
-        assert_eq!(
-            next.chat_history,
-            [
-                Message::user("first"),
-                Message::assistant("done"),
-                Message::user("second")
-            ]
-        );
-        control.send_text("done");
-        control.finish();
-        inputs.finish().await.unwrap();
-        assert_eq!(
-            inputs
-                .submit(input("third"), None, || panic!("budget bypass"))
-                .await,
-            Err(Rejection::Exhausted)
-        );
-        system.shutdown().await;
-        assert!(control.try_next_request().is_none());
-        assert!(inputs.events_closed());
-        assert_eq!(
-            inputs
-                .submit(input("late"), None, || panic!("shutdown"))
-                .await,
-            Err(Rejection::Closed)
-        );
-    });
-}
-
-#[test]
-fn invalid_batch_and_cancelled_wait_do_not_admit_more_work() {
-    use futures_util::FutureExt;
-    run(async {
-        let (model, mut control) = model();
-        let system = AgentSystemBuilder::new_local(
-            InMemoryConversationStore::new(),
-            InMemoryStateStore::new(),
-            model,
-        )
-        .without_builtin_tools()
-        .start();
-        let thread = system.thread_builder().launch().await;
-        let id = thread.thread_id().to_owned();
-        let msg = || InputMessage::user_text(id.clone(), "wait");
-        let mut inputs = RootInputs::new(thread);
-        let mut multi = msg();
-        multi.content = InputMessageContent::User(UserContent::ToolResult(ToolResult {
-            id: CALL.into(),
-            call_id: None,
-            content: vec![
-                ToolResultContent::text("42"),
-                ToolResultContent::text("extra"),
-            ],
-        }));
-        let mut metadata = msg();
-        metadata.metadata = Some(json!({}));
-        for invalid in [
-            (multi, "multi"),
-            (metadata, "metadata"),
-            (msg(), ""),
-            (msg(), "bad key"),
-            (msg(), "wait"),
-            (InputMessage::user_text("other", "wait"), "key"),
-            (InputMessage::user_text(id.clone(), "x".repeat(8193)), "key"),
-        ] {
-            assert_eq!(
-                inputs
-                    .submit((msg(), "wait"), Some(invalid), || panic!("invalid batch"))
-                    .await,
-                Err(Rejection::Invalid)
-            );
-        }
-        inputs.submit((msg(), "wait"), None, || {}).await.unwrap();
-        assert_eq!(
-            control.next_request().await.chat_history,
-            [Message::user("wait")]
-        );
-        assert!(inputs.finish().now_or_never().is_none());
-        assert_eq!(
-            inputs
-                .submit((msg(), "retry"), None, || panic!("cancelled"))
-                .await,
-            Err(Rejection::Closed)
-        );
-        system.shutdown().await;
-        assert!(inputs.events_closed());
-        assert!(control.try_next_request().is_none());
-    });
-}
-
-#[test]
-fn duplicate_without_a_completion_closes_ingress_at_deadline() {
-    run(async {
-        let (model, mut control) = model();
-        let system = AgentSystemBuilder::new_local(
-            InMemoryConversationStore::new(),
-            InMemoryStateStore::new(),
-            model,
-        )
-        .without_builtin_tools()
-        .start();
-        let thread = system.thread_builder().launch().await;
-        let id = thread.thread_id().to_owned();
-        let input = || (InputMessage::user_text(id.clone(), "once"), "same-id");
-        let mut inputs = RootInputs::new(thread);
-        inputs.submit(input(), None, || {}).await.unwrap();
-        control.next_request().await;
-        control.send_text("done");
-        control.finish();
-        inputs.finish().await.unwrap();
-        inputs.submit(input(), None, || {}).await.unwrap();
-        assert_eq!(inputs.finish().await, Err(Rejection::Closed));
-        assert!(!inputs.events_closed());
-        assert_eq!(
-            inputs.submit(input(), None, || panic!("timeout")).await,
-            Err(Rejection::Closed)
-        );
-        assert!(control.try_next_request().is_none());
-        system.shutdown().await;
-    });
-}
+#[path = "inputs/tests.rs"]
+mod tests;

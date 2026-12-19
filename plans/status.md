@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-12-18. **M5 is in progress.** The isolated Infinity consumer passed local recovery and admission tests. Production integration still needs dependency review, runtime limits and owner approval. See the [backlog](backlog.md) for remaining work and the [risk register](../docs/research/risk-register.md) for exposure and mitigations.
+Updated 2026-12-19. **M5 is in progress.** The isolated Infinity consumer passed local recovery and admission tests. Production integration still needs dependency review, worker verification and owner approval. See the [backlog](backlog.md) for remaining work and the [risk register](../docs/research/risk-register.md) for exposure and mitigations.
 
 - **Private self-hosting only.** [ADR 0004](../docs/adr/0004-baseline-selection.md#adoption-gates) records the approved Axum baseline, patched SurrealDB 4.0.1 Linux ARM64 digest, required restrictions and restore procedure. Artifact delivery, maintenance and ingress review remain open before deployment.
 - **Open verification.** [Dependency reviews](#m1-supply-chain-checks), wider authorization policy, public ACME staging and [hosted restart tests](#m4-03-worker-settlement-and-restart-coverage) remain outstanding. Publication, licensing and API stability need separate decisions.
@@ -136,9 +136,9 @@ The [recovery probe](../docs/research/infinity-report.md#m5-02-settled-response-
 
 ### M5-02 bounded host inputs
 
-On 2026-12-18 the [host gate](../docs/research/infinity-report.md#m5-02-bounded-host-inputs) rejected 64 submissions during a stall and accepted the next input after completion. Each handle allows two batches of up to two messages. Internal callbacks, retries, child messages and observer queues still need limits.
+The [host gate](../docs/research/infinity-report.md#m5-02-bounded-host-inputs) rejects concurrent submissions and permits two batches of up to two messages. The [step driver](../docs/research/infinity-report.md#m5-02-bounded-step-execution) rejects internal callbacks and retains one completion marker. Provider errors retire the handle. [Model resolutions](../docs/research/infinity-report.md#host-bound-model-admission) share one attempt per step. Resident-driver probes remain outside these limits.
 
-The isolated Linux ARM64 fixture passed 15 default tests, 21 durable tests, a separate live restart test and Clippy for both profiles.
+On 2026-12-19 the isolated Linux ARM64 fixture passed 24 default tests, 30 durable tests and the separate live recovery test. Both profiles passed Clippy locally. The workspace passed 59 default and 77 expanded-profile tests. All six ignored fixtures ran separately through the shutdown and Pebble harnesses and four database restart tests.
 
 ### M5-03 dependency isolation
 

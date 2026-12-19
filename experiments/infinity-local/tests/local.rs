@@ -68,7 +68,7 @@ struct Double {
 }
 
 #[async_trait]
-impl Tool<ChannelSender> for Double {
+impl<M: infinity_agent_core::traits::InputSender> Tool<M> for Double {
     fn name(&self) -> &str {
         ACTION
     }
@@ -85,7 +85,7 @@ impl Tool<ChannelSender> for Double {
         args: Value,
         id: ToolCallId,
         _: Option<ProviderCallId>,
-        context: &ToolContext<ChannelSender>,
+        context: &ToolContext<M>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let args: Arguments = serde_json::from_value(args)?;
         let mut grant = self.grant.lock().unwrap();
@@ -218,16 +218,17 @@ async fn restore(
         grant: Arc::new(Mutex::new(snapshot.grant)),
         pending: None,
     };
-    let system = AgentSystemBuilder::new_local(history.clone(), state.clone(), model)
-        .without_builtin_tools()
-        .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
-        .start();
-    let thread = system.thread_handle(&id).await.unwrap().unwrap();
     assert!(
-        matches!(thread.replay().history.last(), Some(InfinityMessage::ToolCall { call: pending, .. })
+        matches!(history.thread_messages(&id).unwrap().last(), Some((InfinityMessage::ToolCall { call: pending, .. }, _))
         if pending.id == call.to_string() && pending.function.name == ACTION)
     );
-    let mut inputs = RootInputs::new(thread);
+    let mut inputs = RootInputs::new(
+        id.clone(),
+        history.clone(),
+        state,
+        model,
+        Some(tool.clone()),
+    );
     let original_input = (InputMessage::user_text(id.clone(), "double 21"), "input-1");
     if recovery == Recovery::LostInputId {
         inputs.submit(original_input, None, || {}).await.unwrap();
@@ -246,7 +247,7 @@ async fn restore(
         control.send_text("interrupted");
         control.finish();
         inputs.finish().await.unwrap();
-        system.shutdown().await;
+        inputs.shutdown().await;
         return None;
     }
     let result = ToolResult {
@@ -301,7 +302,7 @@ async fn restore(
                 .tool_result()
                 .is_some_and(|result| result.id == CALL))
     );
-    // A fresh input is a barrier behind the redelivery on the same queue.
+    // Process the redelivery before the fresh question in one step.
     // The synthetic host supplied the preceding assistant reply itself.
     expected.push(Message::assistant("42"));
     expected.push(Message::user("confirm"));
@@ -320,7 +321,7 @@ async fn restore(
     control.send_text("confirmed");
     control.finish_with_usage(Some(policy::usage(&request, 9)));
     inputs.finish().await.unwrap();
-    system.shutdown().await;
+    inputs.shutdown().await;
     assert!(control.try_next_request().is_none());
     let messages = history.thread_messages(&id).unwrap();
     assert_eq!(

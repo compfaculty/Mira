@@ -4,7 +4,6 @@ use super::policy::durable_model::{
 };
 use super::server::{Server, TIMEOUT};
 use super::*;
-use infinity_agent_core::system::{NoRapHttp, local::LaunchingSystem};
 use mira_execution::surreal::agent::{
     AGENT_POLICY_SCHEMA_V1, AGENT_RESPONSE_SCHEMA_V1, Approval,
     runtime::{ApprovedTool, ToolAdapter, ToolOutcome},
@@ -95,7 +94,6 @@ fn validate(run: &AgentRun, turn: &AgentTurn) -> Result<Snapshot, JobError> {
 }
 
 struct Pending {
-    system: LaunchingSystem<InMemoryConversationStore, InMemoryStateStore, NoRapHttp>,
     inputs: RootInputs,
     run: AgentRun,
     _permit: OwnedSemaphorePermit,
@@ -140,35 +138,19 @@ async fn prepare(
         pending: Some(tx),
         ..Default::default()
     };
-    let system = AgentSystemBuilder::new_local(history.clone(), state.clone(), model)
-        .without_builtin_tools()
-        .tools(vec![Box::new(tool.clone()) as Box<dyn Tool<ChannelSender>>])
-        .start();
-    let thread = if let Some(scope) = resume {
-        // Rebuild the root solely from trusted redelivery identity. No history,
-        // model response or in-memory Infinity state survived the interruption.
-        let id: ThreadId = scope.scope()[2].into();
-        history.set_thread_info(
-            &id,
-            ThreadInfo {
-                root_thread_id: id.clone(),
-                parent_thread_id: None,
-                spawn_message_order: None,
-                spawn_tool_call_id: None,
-                closed: false,
-                is_subscription_event: false,
-                is_compaction: false,
-                fresh_context: false,
-            },
-        );
-        system.thread_handle(&id).await.unwrap().unwrap()
-    } else {
-        system.thread_builder().launch().await
+    let id: ThreadId = match resume {
+        Some(scope) => scope.scope()[2].into(),
+        None => uuid::Uuid::new_v4().to_string().into(),
     };
-    let id = thread.thread_id().to_owned();
     let run = AgentRun::new(TENANT, PRINCIPAL, id.as_ref()).unwrap();
     tool.grant.lock().unwrap().thread = Some(id.clone());
-    let mut inputs = RootInputs::new(thread);
+    let mut inputs = RootInputs::new(
+        id.clone(),
+        history.clone(),
+        state.clone(),
+        model,
+        Some(tool.clone()),
+    );
     inputs
         .submit(
             (InputMessage::user_text(id.clone(), TEXT), INPUT),
@@ -239,7 +221,6 @@ async fn prepare(
     };
     Ok((
         Pending {
-            system,
             inputs,
             run,
             _permit: permit,
@@ -262,10 +243,10 @@ async fn start(
 }
 
 impl Pending {
-    async fn stop(self) -> AgentRun {
-        assert!(!self.system.is_idle());
-        self.system.shutdown().await;
-        assert!(self.inputs.events_closed());
+    async fn stop(mut self) -> AgentRun {
+        assert!(!self.inputs.is_closed());
+        self.inputs.shutdown().await;
+        assert!(self.inputs.is_closed());
         self.run
     }
 }
