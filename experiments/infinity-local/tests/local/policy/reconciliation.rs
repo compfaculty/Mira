@@ -97,7 +97,7 @@ impl FinalReceipt {
         key: &EnqueueKey,
         profile: &EnqueueKey,
     ) -> Result<ProviderReceipt, JobError> {
-        if profile.as_str() != "offline-v1"
+        if profile.as_str() != Prompt::Absent.profile()
             || self.id != receipt_id(run, key.as_str(), profile.as_str())
         {
             return Err(JobError::IdempotencyConflict);
@@ -107,6 +107,9 @@ impl FinalReceipt {
         }
         let mut original: CompletionRequest =
             serde_json::from_slice(&self.binding).map_err(|_| JobError::InvalidState)?;
+        if !Prompt::Absent.accepts(run, &original) {
+            return Err(JobError::InvalidState);
+        }
         let (input, cap) = bounds(&mut original).map_err(|_| JobError::InvalidState)?;
         if serde_json::to_vec(&original).map_err(|_| JobError::InvalidState)? != self.binding[..]
             || u64::from(self.output_tokens) > cap
@@ -123,7 +126,7 @@ impl FinalReceipt {
         let [tenant, principal, id] = run.scope();
         Ok(ProviderReceipt {
             run: AgentRun::new(tenant, principal, id)?,
-            request: terms(key.clone(), input, cap),
+            request: terms(key.clone(), input, cap, Prompt::Absent),
             binding: self.binding.to_vec(),
             usage: cost,
             response: self.response.to_vec(),
@@ -226,8 +229,7 @@ fn invalid_provider_receipts_never_become_settlement_evidence() {
     let key = EnqueueKey::new("round").unwrap();
     let profile = EnqueueKey::new("offline-v1").unwrap();
     let verify = |receipt: FinalReceipt| receipt.verify(&run_id(), &key, &profile);
-    let receipt = || {
-        let request = request();
+    let receipt_for = |request: CompletionRequest| {
         let chunks = [
             StreamChunk::Text("ok".into()),
             StreamChunk::Final(infinity_provider_protocol::FinalResponse {
@@ -241,6 +243,7 @@ fn invalid_provider_receipts_never_become_settlement_evidence() {
             output_tokens: 2,
         }
     };
+    let receipt = || receipt_for(request());
     assert!(verify(receipt()).is_ok());
     assert!(matches!(
         verify(FinalReceipt {
@@ -249,7 +252,11 @@ fn invalid_provider_receipts_never_become_settlement_evidence() {
         }),
         Err(JobError::IdempotencyConflict)
     ));
+    // A self-consistent receipt cannot install a prompt on a prompt-free profile.
+    let mut injected = request();
+    injected.preamble = Some(DOUBLE_V1.into());
     for invalid in [
+        receipt_for(injected),
         FinalReceipt {
             binding: Bytes::from(vec![0]),
             ..receipt()

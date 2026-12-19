@@ -1,9 +1,12 @@
 //! One root thread, three provider rounds and one asynchronous tool call. No production provider.
 use super::policy::durable_model::{
-    Admission, DurableModel, LIMITS, ReplayModel, reconciliation, report,
+    Admission, DOUBLE_V1, DurableModel, LIMITS, ReplayModel, reconciliation, report,
 };
 use super::server::{Server, TIMEOUT};
 use super::*;
+use infinity_provider_protocol::{
+    CompletionError, CompletionModel, CompletionRequest, ModelStream,
+};
 use mira_execution::surreal::agent::{
     AGENT_POLICY_SCHEMA_V1, AGENT_RESPONSE_SCHEMA_V1, Approval,
     runtime::{ApprovedTool, ToolAdapter, ToolOutcome},
@@ -174,6 +177,10 @@ async fn prepare(
         assert_eq!(request.tools[0].name, ACTION);
         control.send_tool_call(CALL, ACTION, json!({"value":21}));
         if let Some(store) = &store {
+            assert!(
+                request.preamble.as_deref() == Some(DOUBLE_V1),
+                "unexpected provider prompt"
+            );
             let held = store.remaining(&run).await.unwrap().unwrap();
             assert!(held.pending.is_some());
             assert_eq!(held.calls, 2);
@@ -467,6 +474,29 @@ async fn complete_live(slots: &Arc<Semaphore>, store: &Arc<SurrealTurnStore>, se
     );
 }
 
+// Keep the two synthetic runtime inputs separate from the provider requests
+// so restart tests can replay the original envelopes through admission.
+struct CaptureInputs {
+    provider: DurableModel,
+    inputs: mpsc::Sender<CompletionRequest>,
+}
+
+#[async_trait]
+impl CompletionModel for CaptureInputs {
+    async fn stream(&self, request: CompletionRequest) -> Result<ModelStream, CompletionError> {
+        // Never short-circuit the admission check, even for an oversized input.
+        let original = policy::encoded_size(&request).map(|_| request.clone());
+        let stream = self.provider.stream(request).await?;
+        self.inputs.try_send(original?).map_err(|_| {
+            CompletionError::provider(
+                infinity_provider_protocol::ErrorClass::Fatal,
+                "capture unavailable",
+            )
+        })?;
+        Ok(stream)
+    }
+}
+
 async fn exercise() {
     let binary = std::env::var_os("MIRA_EXECUTION_SURREAL_BINARY").unwrap();
     let mut server = Server::new(Path::new(&binary)).await;
@@ -625,6 +655,20 @@ async fn exercise() {
         store: store.clone(),
         admission: admission.clone(),
     };
+    let (inputs, mut captured) = mpsc::channel(2);
+    let provider = CaptureInputs { provider, inputs };
+    // Even an oversized request must consume its slot before the next
+    // admission. It must never enter the two-envelope capture queue.
+    admission
+        .allow_thread("oversized", vec![Message::user(TEXT)])
+        .unwrap();
+    let oversized = CompletionRequest {
+        preamble: Some("x".repeat(8193)),
+        chat_history: vec![Message::user(TEXT)],
+        ..Default::default()
+    };
+    assert!(provider.stream(oversized).await.is_err());
+    assert!(captured.try_recv().is_err());
     let requests = restore(
         checkpoint,
         Recovery::Complete,
@@ -654,7 +698,8 @@ async fn exercise() {
     // exceed the cumulative run limit under a fresh delivery identity.
     let store = Arc::new(restart(&mut server).await);
     reconciliation::replay(store.clone()).await;
-    super::policy::durable_model::check_recovery(store.clone(), &run, requests).await;
+    let runtime = [captured.try_recv().unwrap(), captured.try_recv().unwrap()];
+    super::policy::durable_model::check_recovery(store.clone(), &run, runtime, requests).await;
     assert!(store.remaining(&run).await.unwrap() == Some(after));
     assert_eq!(lookup(&server, &run).await, Some(42));
 }

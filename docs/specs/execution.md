@@ -127,7 +127,13 @@ The host selects the prompt policy when it issues the slot. Direct accounting pr
 - Match the exact thread suffix using the host-bound run ID for both current and root thread. Require lowercase UUID syntax. The host remains responsible for authenticating the run.
 - Verify the SHA-256 digest of the remaining bytes against the independently pinned Infinity 0.2.0 default prompt. Reject any extra prompt, whitespace change, missing prompt or unknown format. Never learn the expected digest from a request.
 
-This profile covers the isolated root-thread mock only. A prompt match conveys no authority to invoke tools, delegate work or select a provider.
+### Trusted provider prompt
+
+The [isolated policy](../../experiments/infinity-local/tests/local/policy/prompt.rs) accepts only host-selected profiles. For durable root calls, reject runtime overrides of the output cap and provider parameters. Validate the original request against the context limit before substituting the host instructions. Keep the ordered messages and tool definitions separate from the system prompt.
+
+For `offline-double-v1`, replace the entire validated Infinity preamble with the fixed `DOUBLE_V1` text. Never interpolate thread IDs, user input, tool output or provider data into the template. Check the outbound request size again. Compute reservations, usage and the durable binding from the exact outbound request. Apply the same transformation on recovery. An unexpected profile or changed request bytes prevent reuse of a stored response. Direct accounting and receipt probes retain `offline-v1` and reject any preamble.
+
+A template change needs a new profile version. Use fresh disposable databases for these tests. Older root calls bound to the upstream preamble cannot be replayed under the new policy. Do not relabel saved calls or resend an unresolved request. A prompt match conveys no authority to invoke tools, delegate work or select a provider. Production prompt selection remains an owner decision.
 
 ### Response recovery
 

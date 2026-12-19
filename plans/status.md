@@ -132,13 +132,13 @@ The [recovery probe](../docs/research/infinity-report.md#m5-02-settled-response-
 
 ### M5-02 first-use system prompt
 
-[Prompt validation](../docs/research/infinity-report.md#m5-02-first-use-system-prompt) checks the pinned mock digest and both thread IDs before first use or replay. Production prompt policy is open.
+[Prompt validation](../docs/research/infinity-report.md#m5-02-first-use-system-prompt) checks the pinned inbound digest and both thread IDs. [Trusted prompt tests](../docs/research/infinity-report.md#m5-02-trusted-provider-prompt) verify fixed outbound instructions, accounting and replay under `offline-double-v1`. Production prompt selection remains open.
 
 ### M5-02 bounded host inputs
 
 The [host gate](../docs/research/infinity-report.md#m5-02-bounded-host-inputs) rejects concurrent submissions and permits two batches of up to two messages. The [step driver](../docs/research/infinity-report.md#m5-02-bounded-step-execution) rejects internal callbacks and retains one completion marker. Provider errors retire the handle. [Model resolutions](../docs/research/infinity-report.md#host-bound-model-admission) share one attempt per step. Resident-driver probes remain outside these limits.
 
-On 2026-12-19 the isolated Linux ARM64 fixture passed 24 default tests, 30 durable tests and the separate live recovery test. Both profiles passed Clippy locally. The workspace passed 59 default and 77 expanded-profile tests. All six ignored fixtures ran separately through the shutdown and Pebble harnesses and four database restart tests.
+On 2026-12-19 the isolated Linux ARM64 fixture passed 24 default tests, 33 durable tests and the separate live recovery test. Both profiles passed Clippy locally. The workspace passed 59 default and 77 expanded-profile tests. All six ignored fixtures ran separately through the shutdown and Pebble harnesses and four database restart tests.
 
 ### M5-03 dependency isolation
 

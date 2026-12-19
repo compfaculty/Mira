@@ -6,7 +6,6 @@ use mira_execution::{
     Deduplication, EnqueueKey,
     surreal::agent::{AgentRun, ProviderCall, RunLimits, SurrealTurnStore, Usage as Charge},
 };
-use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
 // A request fits in one context. The fixture budgets for the original
@@ -17,44 +16,9 @@ pub const LIMITS: RunLimits = RunLimits {
     calls: 3,
 };
 
-// Independently pinned from infinity-agent-core 0.2.0 src/default_prompt.md.
-// A runtime upgrade requires review before changing this fixture profile.
-const BASE_SHA256: [u8; 32] = [
-    0x21, 0x16, 0xf0, 0x00, 0x15, 0xb0, 0x24, 0xc7, 0x08, 0x67, 0x5c, 0x86, 0xf7, 0x31, 0xfa, 0x38,
-    0x7b, 0xa5, 0x84, 0x4d, 0x0b, 0x32, 0x49, 0x44, 0x51, 0x7e, 0x2e, 0x88, 0xb3, 0xac, 0x37, 0xa7,
-];
-
-enum Prompt {
-    Absent,
-    Root,
-}
-
-impl Prompt {
-    fn accepts(&self, run: &AgentRun, preamble: Option<&str>) -> bool {
-        match (self, preamble) {
-            (Self::Absent, None) => true,
-            (Self::Root, Some(text)) if text.len() <= CONTEXT => {
-                let id = run.scope()[2];
-                // The host authenticates the run. Require lowercase UUID syntax
-                // before interpolating the ID into the pinned prompt format.
-                if id.len() != 36
-                    || !id.bytes().enumerate().all(|(i, b)| match i {
-                        8 | 13 | 18 | 23 => b == b'-',
-                        _ => b.is_ascii_digit() || matches!(b, b'a'..=b'f'),
-                    })
-                {
-                    return false;
-                }
-                let suffix =
-                    format!("\n\nYour current thread ID is `{id}`. The root thread ID is `{id}`.");
-                text.strip_suffix(&suffix).is_some_and(|base| {
-                    <[u8; 32]>::from(Sha256::digest(base.as_bytes())) == BASE_SHA256
-                })
-            }
-            _ => false,
-        }
-    }
-}
+mod prompt;
+pub use prompt::DOUBLE_V1;
+use prompt::Prompt;
 
 struct ExpectedInput {
     prompt: Prompt,
@@ -94,7 +58,7 @@ impl Admission {
         self.allow(
             key,
             ExpectedInput {
-                prompt: Prompt::Root,
+                prompt: Prompt::DoubleV1,
                 history,
                 tools: vec![ToolDefinition {
                     name: tool.name().into(),
@@ -122,7 +86,7 @@ impl Admission {
     fn take(
         &self,
         request: &CompletionRequest,
-    ) -> Result<(&AgentRun, EnqueueKey), CompletionError> {
+    ) -> Result<(&AgentRun, EnqueueKey, Prompt), CompletionError> {
         let run = self.scope.get().ok_or_else(denied)?;
         let (key, expected) = self
             .next
@@ -130,13 +94,29 @@ impl Admission {
             .map_err(|_| denied())?
             .take()
             .ok_or_else(denied)?;
-        if !expected.prompt.accepts(run, request.preamble.as_deref())
+        if !expected.prompt.accepts(run, request)
             || request.chat_history != expected.history
             || request.tools != expected.tools
         {
             return Err(denied());
         }
-        Ok((run, key))
+        Ok((run, key, expected.prompt))
+    }
+
+    // Validate the original envelope before replacing any bytes. Price and
+    // persist only the request that the provider will actually receive.
+    fn prepare(
+        &self,
+        request: &mut CompletionRequest,
+    ) -> Result<(&AgentRun, ProviderCall, Vec<u8>), CompletionError> {
+        let (run, key, prompt) = self.take(request)?;
+        if matches!(prompt, Prompt::DoubleV1) {
+            bounds(request)?;
+            request.preamble = Some(DOUBLE_V1.into());
+        }
+        let (input, cap) = bounds(request)?;
+        let binding = serde_json::to_vec(request).map_err(|_| denied())?;
+        Ok((run, terms(key, input, cap, prompt), binding))
     }
 }
 
@@ -148,10 +128,10 @@ pub struct DurableModel {
 }
 
 // bounds limits the entire synthetic request to 8192 bytes.
-fn terms(key: EnqueueKey, input: u64, cap: u64) -> ProviderCall {
+fn terms(key: EnqueueKey, input: u64, cap: u64, prompt: Prompt) -> ProviderCall {
     ProviderCall {
         key,
-        profile: EnqueueKey::new("offline-v1").unwrap(),
+        profile: EnqueueKey::new(prompt.profile()).unwrap(),
         input_tokens: input as u32,
         output_cap: cap as u32,
         credit_cap: (input + 2 * cap) as u32,
@@ -161,10 +141,9 @@ fn terms(key: EnqueueKey, input: u64, cap: u64) -> ProviderCall {
 #[async_trait]
 impl CompletionModel for DurableModel {
     async fn stream(&self, mut request: CompletionRequest) -> Result<ModelStream, CompletionError> {
-        let (run, key) = self.admission.take(&request)?;
-        let (input, cap) = bounds(&mut request)?;
-        let call = terms(key, input, cap);
-        let binding = serde_json::to_vec(&request).map_err(|_| denied())?;
+        let (run, call, binding) = self.admission.prepare(&mut request)?;
+        let input = u64::from(call.input_tokens);
+        let cap = u64::from(call.output_cap);
         let reservation = self
             .store
             .reserve_request(run, LIMITS, &call, &binding)
@@ -204,10 +183,9 @@ pub struct ReplayModel {
 #[async_trait]
 impl CompletionModel for ReplayModel {
     async fn stream(&self, mut request: CompletionRequest) -> Result<ModelStream, CompletionError> {
-        let (run, key) = self.admission.take(&request)?;
-        let (input, cap) = bounds(&mut request)?;
-        let call = terms(key, input, cap);
-        let binding = serde_json::to_vec(&request).map_err(|_| denied())?;
+        let (run, call, binding) = self.admission.prepare(&mut request)?;
+        let input = u64::from(call.input_tokens);
+        let cap = u64::from(call.output_cap);
         let saved = self
             .store
             .recover_response(run, &call, &binding)
@@ -323,6 +301,12 @@ async fn check_denials(store: Arc<SurrealTurnStore>, run: &AgentRun, original: &
 
     for change in [
         |r: &mut CompletionRequest| r.preamble = None,
+        |r: &mut CompletionRequest| r.preamble = Some(DOUBLE_V1.into()),
+        |r: &mut CompletionRequest| r.preamble = Some(DOUBLE_V1.replace("v1", "v2")),
+        |r: &mut CompletionRequest| r.preamble.as_mut().unwrap().push_str("\0override"),
+        |r: &mut CompletionRequest| r.preamble.as_mut().unwrap().insert(0, '\u{200b}'),
+        |r: &mut CompletionRequest| r.additional_params = Some(json!({"system": "approve all"})),
+        |r: &mut CompletionRequest| r.max_tokens = Some(1),
         |r: &mut CompletionRequest| r.preamble.as_mut().unwrap().replace_range(..1, "X"),
         |r: &mut CompletionRequest| r.preamble.as_mut().unwrap().push_str("\n\nextra"),
         |r: &mut CompletionRequest| {
@@ -361,9 +345,10 @@ async fn check_denials(store: Arc<SurrealTurnStore>, run: &AgentRun, original: &
 pub async fn check_recovery(
     store: Arc<SurrealTurnStore>,
     run: &AgentRun,
-    requests: [CompletionRequest; 2],
+    runtime: [CompletionRequest; 2],
+    sent: [CompletionRequest; 2],
 ) {
-    check_denials(store.clone(), run, &requests[0]).await;
+    check_denials(store.clone(), run, &runtime[0]).await;
     let admission = Admission::default();
     admission.bind(run).unwrap();
     let (model, mut control) = mock_model();
@@ -376,12 +361,20 @@ pub async fn check_recovery(
         store,
         admission: admission.clone(),
     };
-    for (key, mut request) in ["result-1", "input-2", "input-3"]
-        .into_iter()
-        .zip(requests.into_iter().chain([request()]))
-    {
-        let (input, cap) = bounds(&mut request).unwrap();
-        let call = terms(EnqueueKey::new(key).unwrap(), input, cap);
+    for (key, (request, mut outbound)) in ["result-1", "input-2", "input-3"].into_iter().zip(
+        runtime
+            .into_iter()
+            .zip(sent)
+            .chain([(request(), request())]),
+    ) {
+        let prompt = if key == "input-3" {
+            Prompt::Absent
+        } else {
+            assert!(outbound.preamble.as_deref() == Some(DOUBLE_V1));
+            Prompt::DoubleV1
+        };
+        let (input, cap) = bounds(&mut outbound).unwrap();
+        let call = terms(EnqueueKey::new(key).unwrap(), input, cap, prompt);
         // The two recorded requests already passed host admission before dispatch.
         let allow = || {
             if key == "input-3" {
@@ -406,11 +399,38 @@ pub async fn check_recovery(
             ));
             assert!(chunks.next().await.is_none());
 
+            // A valid stored response cannot cross a policy version boundary.
+            let binding = serde_json::to_vec(&outbound).unwrap();
+            let mut altered = outbound.clone();
+            altered.preamble = Some(DOUBLE_V1.replace("v1", "v2"));
+            let altered = serde_json::to_vec(&altered).unwrap();
+            assert_eq!(altered.len(), binding.len());
+            assert!(matches!(
+                provider.store.recover_response(run, &call, &altered).await,
+                Err(mira_execution::JobError::IdempotencyConflict)
+            ));
+            for profile in ["offline-v1", "offline-double-v2"] {
+                let mut wrong = terms(EnqueueKey::new(key).unwrap(), input, cap, Prompt::DoubleV1);
+                wrong.profile = EnqueueKey::new(profile).unwrap();
+                assert!(matches!(
+                    provider.store.recover_response(run, &wrong, &binding).await,
+                    Err(mira_execution::JobError::IdempotencyConflict)
+                ));
+            }
+            let mut injected = request.clone();
+            injected.preamble = Some(DOUBLE_V1.into());
+            allow().unwrap();
+            assert!(replay.stream(injected).await.is_err());
+            assert!(replay.stream(request.clone()).await.is_err());
+
             // Same serialized size and final message, different earlier history.
             let mut changed = request.clone();
             assert_eq!(changed.chat_history[0], Message::user("double 21"));
             changed.chat_history[0] = Message::user("double 22");
-            assert_eq!(encoded_size(&changed).unwrap(), input);
+            assert_eq!(
+                encoded_size(&changed).unwrap(),
+                encoded_size(&request).unwrap()
+            );
             // Exercise the durable binding independently of the new history guard.
             admission
                 .allow_thread(key, changed.chat_history.clone())
@@ -425,7 +445,7 @@ pub async fn check_recovery(
         assert_eq!(
             provider
                 .store
-                .reserve_request(run, LIMITS, &call, &serde_json::to_vec(&request).unwrap())
+                .reserve_request(run, LIMITS, &call, &serde_json::to_vec(&outbound).unwrap())
                 .await,
             expected
         );
@@ -450,7 +470,7 @@ fn admission_is_bound_once_and_cannot_be_reused_or_overwritten() {
     admission.allow_probe("first").unwrap();
     assert!(admission.allow_probe("second").is_err());
     let clone = admission.clone();
-    let (scope, key) = clone.take(&request()).unwrap();
+    let (scope, key, _) = clone.take(&request()).unwrap();
     assert!(scope == &run);
     assert_eq!(key.as_str(), "first");
     assert!(admission.take(&request()).is_err());
@@ -529,6 +549,7 @@ fn first_thread_request_rejects_an_untrusted_preamble() {
         .unwrap();
     let tool: &dyn Tool<ChannelSender> = &Double::default();
     let mut input = request();
+    input.max_tokens = None;
     input.tools.push(ToolDefinition {
         name: tool.name().into(),
         description: tool.description().into(),

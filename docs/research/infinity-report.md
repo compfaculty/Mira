@@ -93,7 +93,7 @@ docker run --rm --pull never --platform linux/arm64 --network none \
 
 Expect 24 passing tests, including twelve [input and observer tests](../../experiments/infinity-local/tests/local/inputs/tests.rs). The nested one-test run exits with code 42 by design. The parent verifies that exit before restoring the checkpoint. The Linux test uses GNU timeout. A failing recovery assertion blocks reliance on the corresponding runtime behavior.
 
-For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 30 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
+For the durable probe, verify the [approved server digest](surrealdb-patched-build.md#optimized-release-verification) first. Add a read-only mount of that executable at `/fixtures/surreal` and `--env MIRA_EXECUTION_SURREAL_BINARY=/fixtures/surreal` to the same Docker invocation. Replace the command after the image with the following. Expect 33 passing tests followed by one explicitly selected live test. No host database or cloud credentials are required.
 
 ```sh
 timeout 360 bash -ec '
@@ -158,6 +158,14 @@ tar -xOf "$archive" infinity-agent-core-0.2.0/src/default_prompt.md | shasum -a 
 Set `archive` to the cached crate file. Review the prompt contents and the formatter in `src/event_processor.rs` on upgrades. Never refresh the digest automatically. The upstream coding prompt describes capabilities absent from this mock. Matching it establishes fixture compatibility only. Production use still needs an approved application prompt, tool policy and runtime dependency review.
 
 The durable feature now depends directly on the already locked `sha2 0.10.9`. The archive matched the locked checksum. The only lock change is the root package dependency edge. Comparing unique package, version and feature sets for Linux ARM64 before and after showed no changes in either experiment profile. The framework workspace remains independent.
+
+## M5-02 trusted provider prompt
+
+The live first-round assertion failed because the mock provider received Infinity's general coding instructions. The [host policy](../../experiments/infinity-local/tests/local/policy/prompt.rs) now verifies the pinned inbound preamble and replaces it with a fixed template for the synthetic double tool. The [shared preparation path](../../experiments/infinity-local/tests/local/policy/durable_model.rs) binds the outbound bytes and `offline-double-v1` profile to the reservation and repeats the transformation on replay. See the [compatibility rules](../specs/execution.md#trusted-provider-prompt).
+
+Run `cargo test --locked --offline --features durable --test local durable_model::prompt` in the [isolated fixture](#reproduction). Three tests cover instructions embedded in user and tool data, forged or duplicated preambles, invisible characters, altered line endings, and an oversized runtime input that would fit after replacement. The unchanged message roles and fixed outbound prompt establish data separation. A mock cannot establish whether a real model follows instructions.
+
+The live restart test compared the initial and restored provider preambles, charged the actual outbound sizes and rejected changed profiles and same-length prompt edits. Requests with injected parameters, output-cap overrides or altered preambles spent admission without creating a budget row or reaching the mock. The recorder initially rejected oversized input before consuming admission. It now captures only successful calls in two bounded slots. A separate receipt regression exposed a prompt on a prompt-free profile despite matching usage. The verifier now rejects that receipt before settlement.
 
 ## M5-02 bounded host inputs
 
