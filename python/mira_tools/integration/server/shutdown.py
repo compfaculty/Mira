@@ -126,7 +126,8 @@ def main():
             if name not in (*SETTINGS, "MIRA_PUBLIC_ORIGIN", "MIRA_TRUSTED_PROXIES")
             and not name.startswith(("MIRA_ACME_", "MIRA_PROXY_"))
         }
-        tls_port, proxy_port, acme_port, http_port, _ = reserve_ports()
+        tls_port, proxy_port, acme_port, http_port, loopback_port = reserve_ports()
+        loopback_env = env | {"MIRA_TEST_LOOPBACK_PORT": str(loopback_port)}
         tls = ssl.create_default_context(cafile=path / "root.pem")
         tls_env = env | {
             "MIRA_HTTP_MODE": "https",
@@ -160,7 +161,7 @@ def main():
             "MIRA_ACME_ACCEPT_TOS": "1",
         }
         for stalled in (False, True):
-            verify_shutdown(binary, path, env, 3000, stalled=stalled)
+            verify_shutdown(binary, path, loopback_env, loopback_port, stalled=stalled)
             verify_shutdown(binary, path, tls_env, tls_port, tls, stalled=stalled)
             verify_shutdown(binary, path, proxy_env, proxy_port, stalled=stalled)
             verify_shutdown(binary, path, acme_env, acme_port, tls, stalled=stalled, http_port=http_port)

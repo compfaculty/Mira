@@ -60,7 +60,7 @@ The [hosted ARM64 job at 860a9d8](https://github.com/compfaculty/Mira/actions/ru
 
 ### M2 graceful shutdown
 
-The [shutdown suite](../python/mira_tools/integration/server/shutdown.py) passed locally for loopback, supplied certificates, reverse proxy and ACME. It checked request draining on SIGINT and deadline enforcement on SIGTERM. Hosted confirmation is pending.
+The [shutdown suite](../python/mira_tools/integration/server/shutdown.py) passed locally for loopback, supplied certificates, reverse proxy and ACME. After a collision with an existing service on port 3000, the loopback fixture now uses a separate test port. All four modes passed SIGINT draining and SIGTERM deadline checks. Hosted confirmation is pending.
 
 ## M3-01 admin metadata registration
 

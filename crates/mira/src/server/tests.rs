@@ -17,9 +17,10 @@ async fn shutdown_fixture() {
     }
 
     let app = crate::router().route("/upload", post(upload));
-    Server::from_env()
-        .unwrap()
-        .serve_with_graceful_shutdown(app)
-        .await
-        .unwrap();
+    let mut server = Server::from_env().unwrap();
+    if server.is_loopback() {
+        let port = std::env::var("MIRA_TEST_LOOPBACK_PORT").unwrap();
+        server.address.set_port(port.parse().unwrap());
+    }
+    server.serve_with_graceful_shutdown(app).await.unwrap();
 }
